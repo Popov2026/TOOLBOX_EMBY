@@ -7,7 +7,7 @@ la version Atari ST) pour ce jeu et tous ces souvenirs.
 
 Aucune donnée du jeu n'est fournie : il faut votre propre image disque .st.
 
-Version navigateur (sans installation) : https://popov2026.github.io/stuntcar-racer/play/ - choisissez
+Version navigateur (sans installation) : https://popov2026.github.io/stuntcar-racer/docs/play/ - choisissez
 votre image .st dans la page (elle reste dans votre navigateur), puis Play.
 
 Lancement : placez votre image .st dans le dossier DISK et double-cliquez sur scr.exe
@@ -132,7 +132,7 @@ ST version) for this game and all those memories.
 
 No game data is supplied: you need your own .st disk image.
 
-Browser version (nothing to install): https://popov2026.github.io/stuntcar-racer/play/ - choose your
+Browser version (nothing to install): https://popov2026.github.io/stuntcar-racer/docs/play/ - choose your
 .st image in the page (it stays in your browser), then Play.
 
 Starting: put your .st image in the DISK folder and double-click scr.exe
