@@ -98,7 +98,7 @@ endif()
 
 add_executable(scr_relay server/scr_relay.cpp)
 if(WIN32)
-  target_link_libraries(scr_relay ws2_32)
+  target_link_libraries(scr_relay ws2_32 advapi32 shell32)
   if(MSVC)
     set_property(TARGET scr_relay PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")   # sans DLL d'exécution
   endif()

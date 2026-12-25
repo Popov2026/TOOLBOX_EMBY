@@ -46,7 +46,7 @@ L=$LM/bin
   "$L/x86_64-w64-mingw32-clang++" -O3 -static -mwindows -s -Wl,--whole-archive CMakeFiles/scr.dir/objects.a -Wl,--no-whole-archive -o scr.exe \
     "$SDL/lib/libSDL2main.a" libscrcore.a "$SDL/lib/libSDL2.a" -lopengl32 -lshell32 -Wl,--undefined=WinMain -lpthread libmusashi.a -lm \
     -lws2_32 -lwinhttp -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lversion -lsetupapi -lole32 -loleaut32 -luuid -ladvapi32
-  "$L/x86_64-w64-mingw32-clang++" -O3 -static -s -Wl,--whole-archive CMakeFiles/scr_relay.dir/objects.a -Wl,--no-whole-archive -o scr_relay.exe -lws2_32
+  "$L/x86_64-w64-mingw32-clang++" -O3 -static -s -Wl,--whole-archive CMakeFiles/scr_relay.dir/objects.a -Wl,--no-whole-archive -o scr_relay.exe -lws2_32 -ladvapi32 -lshell32
   "$L/x86_64-w64-mingw32-clang++" -O3 -static -s -Wl,--whole-archive CMakeFiles/scr_headless.dir/objects.a -Wl,--no-whole-archive \
     -o scr_headless.exe libscrcore.a libmusashi.a -lws2_32 -lwinhttp )
 # serveur relais pour Linux (x86-64, statique)

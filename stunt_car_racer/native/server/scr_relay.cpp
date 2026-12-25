@@ -56,6 +56,7 @@
 //                       PARAMS (16) "gravity=1 thrust=1 ... cadence=400" (réglages imposés, après l'inscription)
 //   ensuite, les trames de chaque joueur sont retransmises telles quelles à l'autre.
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -82,6 +83,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <conio.h>
+#include <shellapi.h>
 typedef SOCKET Sock;
 typedef int socklen_t;
 typedef WSAPOLLFD PollFd;
@@ -123,7 +126,9 @@ static const char *errText(int e) { return std::strerror(e); }
 #endif
 
 // version du serveur : toujours la même que celle du jeu (SCR_VERSION de src/main.cpp)
-#define SCR_RELAY_VERSION "v107"
+#define SCR_RELAY_VERSION "v108"
+
+int relayMain(int argc, char **argv);
 
 namespace {
 
@@ -143,6 +148,12 @@ constexpr size_t MAX_JOIN_FRAME = 512;    // une inscription du jeu fait moins d
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // ------------------------------------------------------------------ journal et console
+std::atomic<bool> stopRequested{false};   // service Windows : arrêt demandé
+bool asService = false;       // lancé par le gestionnaire de services Windows
+#ifdef _WIN32
+bool wantService = false;     // touche S dans la console : installer le service
+#endif
+void (*onListening)() = nullptr;   // service : signale « démarré » au gestionnaire
 FILE *logFile = nullptr;      // --log : copie du journal dans un fichier (Windows : scr_relay.log par défaut)
 bool live = false;            // affichage en direct des joueurs (console)
 bool dirty = true;            // à redessiner
@@ -1242,6 +1253,9 @@ void draw(double t) {
   o += "\nDerniers événements :\n";
   for (auto &e : events) o += "  " + e + "\n";
   o += "\nCtrl+C ou fermer la fenêtre : arrêter le serveur\n";
+#ifdef _WIN32
+  o += "Touche S : installer le serveur comme service Windows (démarre tout seul avec Windows, sans fenêtre)\n";
+#endif
   std::fwrite(o.data(), 1, o.size(), stdout);
   std::fflush(stdout);
 }
@@ -1647,9 +1661,191 @@ std::string localAddresses() {
   return r;
 }
 
+
+#ifdef _WIN32
+// ------------------------------------------------------------------ service Windows
+// scr_relay.exe --installer-service : installe et démarre le service « StuntCarRelais » (démarrage
+// automatique avec Windows, compte limité « Service local », redémarrage s'il s'arrête sur une erreur,
+// règle du pare-feu pour le programme) ; --desinstaller-service l'arrête et le retire. Sans droits
+// d'administrateur, Windows demande la confirmation (UAC). Le journal reste dans scr_relay.log.
+const wchar_t SVC_NAME[] = L"StuntCarRelais";
+const wchar_t SVC_TITLE[] = L"Serveur relais Stunt Car Racer";
+const char FW_RULE[] = "Serveur relais Stunt Car Racer";
+
+std::wstring exePathW() {
+  wchar_t b[MAX_PATH]; DWORD n = GetModuleFileNameW(nullptr, b, MAX_PATH);
+  return std::wstring(b, n);
+}
+
+bool isAdmin() {
+  BOOL a = FALSE; PSID g = nullptr; SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+  if (AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &g)) {
+    if (!CheckTokenMembership(nullptr, g, &a)) a = FALSE;
+    FreeSid(g);
+  }
+  return a != FALSE;
+}
+
+// commande Windows sans fenêtre (icacls, netsh) ; code de sortie
+DWORD runHidden(std::wstring cmd) {
+  STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return DWORD(-1);
+  WaitForSingleObject(pi.hProcess, 30000);
+  DWORD code = 0; GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+  return code;
+}
+
+std::wstring widen(const std::string &s) {
+  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), nullptr, 0);
+  std::wstring w(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), &w[0], n);
+  return w;
+}
+
+// fenêtre de console à nous seuls (double-clic, élévation) : attendre avant qu'elle se ferme
+void pauseIfOwnConsole() {
+  DWORD ids[4];
+  if (GetConsoleProcessList(ids, 4) <= 1) { std::printf("\nAppuyez sur Entrée pour fermer.\n"); std::fflush(stdout); std::getchar(); }
+}
+
+DWORD serviceState() {   // 0 : pas installé
+  SC_HANDLE m = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!m) return 0;
+  SC_HANDLE s = OpenServiceW(m, SVC_NAME, SERVICE_QUERY_STATUS);
+  DWORD st = 0;
+  if (s) { SERVICE_STATUS ss{}; if (QueryServiceStatus(s, &ss)) st = ss.dwCurrentState; CloseServiceHandle(s); }
+  CloseServiceHandle(m);
+  return st;
+}
+
+bool waitState(SC_HANDLE s, DWORD want, int seconds) {
+  for (int i = 0; i < seconds * 4; i++) {
+    SERVICE_STATUS ss{};
+    if (!QueryServiceStatus(s, &ss)) return false;
+    if (ss.dwCurrentState == want) return true;
+    Sleep(250);
+  }
+  return false;
+}
+
+// relance du programme en administrateur (UAC) avec un seul argument ; code de sortie
+int runElevated(const wchar_t *arg) {
+  std::wstring exe = exePathW();
+  SHELLEXECUTEINFOW si{}; si.cbSize = sizeof si; si.fMask = SEE_MASK_NOCLOSEPROCESS;
+  si.lpVerb = L"runas"; si.lpFile = exe.c_str(); si.lpParameters = arg; si.nShow = SW_SHOWNORMAL;
+  if (!ShellExecuteExW(&si) || !si.hProcess) {
+    std::printf("Opération annulée : les droits d'administrateur sont nécessaires.\n");
+    pauseIfOwnConsole();
+    return 1;
+  }
+  WaitForSingleObject(si.hProcess, INFINITE);
+  DWORD code = 1; GetExitCodeProcess(si.hProcess, &code); CloseHandle(si.hProcess);
+  return int(code);
+}
+
+int installService() {
+  std::wstring exe = exePathW();
+  std::wstring dir = exe.substr(0, exe.find_last_of(L"\\/"));
+  SC_HANDLE m = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
+  if (!m) { std::printf("Gestionnaire de services inaccessible (erreur %lu).\n", GetLastError()); return 1; }
+  std::wstring cmd = L"\"" + exe + L"\" --service";
+  SC_HANDLE s = CreateServiceW(m, SVC_NAME, SVC_TITLE, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
+                               SERVICE_ERROR_NORMAL, cmd.c_str(), nullptr, nullptr, nullptr, L"NT AUTHORITY\\LocalService", L"");
+  if (!s && GetLastError() == ERROR_SERVICE_EXISTS) {   // déjà installé : arrêt, puis nouveau chemin du programme
+    s = OpenServiceW(m, SVC_NAME, SERVICE_ALL_ACCESS);
+    if (s) {
+      SERVICE_STATUS ss{};
+      if (ControlService(s, SERVICE_CONTROL_STOP, &ss)) waitState(s, SERVICE_STOPPED, 15);
+      ChangeServiceConfigW(s, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, cmd.c_str(), nullptr, nullptr,
+                           nullptr, L"NT AUTHORITY\\LocalService", L"", SVC_TITLE);
+    }
+  }
+  if (!s) { std::printf("Installation du service impossible (erreur %lu).\n", GetLastError()); CloseServiceHandle(m); return 1; }
+  SERVICE_DESCRIPTIONW d{}; std::wstring desc = L"Serveur relais du multijoueur en ligne de Stunt Car Racer (scr_relay.ini et scr_relay.log dans " + dir + L").";
+  d.lpDescription = &desc[0];
+  ChangeServiceConfig2W(s, SERVICE_CONFIG_DESCRIPTION, &d);
+  SC_ACTION acts[3] = {{SC_ACTION_RESTART, 5000}, {SC_ACTION_RESTART, 5000}, {SC_ACTION_RESTART, 60000}};
+  SERVICE_FAILURE_ACTIONSW fa{}; fa.dwResetPeriod = 86400; fa.cActions = 3; fa.lpsaActions = acts;
+  ChangeServiceConfig2W(s, SERVICE_CONFIG_FAILURE_ACTIONS, &fa);
+  SERVICE_FAILURE_ACTIONS_FLAG ff{}; ff.fFailureActionsOnNonCrashFailures = TRUE;   // aussi après un arrêt sur erreur
+  ChangeServiceConfig2W(s, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, &ff);
+  // le compte « Service local » doit pouvoir écrire scr_relay.log et scr_avis.txt dans ce dossier
+  runHidden(L"icacls.exe \"" + dir + L"\" /grant *S-1-5-19:(OI)(CI)M");
+  // pare-feu : connexions entrantes autorisées pour ce programme (réseaux privés et de domaine)
+  std::wstring rule = widen(FW_RULE);
+  runHidden(L"netsh.exe advfirewall firewall delete rule name=\"" + rule + L"\"");
+  runHidden(L"netsh.exe advfirewall firewall add rule name=\"" + rule + L"\" dir=in action=allow program=\"" + exe +
+            L"\" enable=yes profile=private,domain");
+  bool ok = StartServiceW(s, 0, nullptr) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING;
+  ok = ok && waitState(s, SERVICE_RUNNING, 15);
+  CloseServiceHandle(s); CloseServiceHandle(m);
+  if (!ok) {
+    std::printf("Service installé, mais il n'a pas démarré : voir scr_relay.log (port déjà pris par une autre fenêtre du serveur ?).\n");
+    return 1;
+  }
+  std::printf("Service « Serveur relais Stunt Car Racer » installé et démarré.\n"
+              "Il démarrera tout seul avec Windows, sans fenêtre. Journal : scr_relay.log ; page d'administration et\n"
+              "réglages inchangés (scr_relay.ini, à côté du programme : relancez le service après une modification).\n"
+              "Ne déplacez pas ce dossier ; pour retirer le service : scr_relay.exe --desinstaller-service.\n");
+  return 0;
+}
+
+int uninstallService() {
+  SC_HANDLE m = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!m) { std::printf("Gestionnaire de services inaccessible (erreur %lu).\n", GetLastError()); return 1; }
+  SC_HANDLE s = OpenServiceW(m, SVC_NAME, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
+  if (!s) {
+    CloseServiceHandle(m);
+    std::printf("Le service n'est pas installé.\n");
+    return GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST ? 0 : 1;
+  }
+  SERVICE_STATUS ss{};
+  if (ControlService(s, SERVICE_CONTROL_STOP, &ss)) waitState(s, SERVICE_STOPPED, 15);
+  bool ok = DeleteService(s) != FALSE;
+  CloseServiceHandle(s); CloseServiceHandle(m);
+  runHidden(L"netsh.exe advfirewall firewall delete rule name=\"" + widen(FW_RULE) + L"\"");
+  if (!ok) { std::printf("Désinstallation impossible (erreur %lu).\n", GetLastError()); return 1; }
+  std::printf("Service arrêté et désinstallé. Le serveur se lance de nouveau par double-clic sur scr_relay.exe.\n");
+  return 0;
+}
+
+int serviceCommand(bool install) {
+  SetConsoleOutputCP(CP_UTF8);
+  // sans droits : la copie lancée en administrateur affiche le résultat dans sa propre fenêtre
+  if (!isAdmin()) return runElevated(install ? L"--installer-service" : L"--desinstaller-service");
+  int r = install ? installService() : uninstallService();
+  pauseIfOwnConsole();
+  return r;
+}
+
+SERVICE_STATUS_HANDLE svcHandle = nullptr;
+void svcReport(DWORD state, DWORD exitCode = NO_ERROR) {
+  SERVICE_STATUS st{};
+  st.dwServiceType = SERVICE_WIN32_OWN_PROCESS; st.dwCurrentState = state;
+  st.dwControlsAccepted = state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN : 0;
+  st.dwWin32ExitCode = exitCode ? ERROR_SERVICE_SPECIFIC_ERROR : NO_ERROR; st.dwServiceSpecificExitCode = exitCode;
+  st.dwWaitHint = state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING ? 10000 : 0;
+  if (svcHandle) SetServiceStatus(svcHandle, &st);
+}
+DWORD WINAPI svcControl(DWORD c, DWORD, LPVOID, LPVOID) {
+  if (c == SERVICE_CONTROL_STOP || c == SERVICE_CONTROL_SHUTDOWN) { stopRequested = true; svcReport(SERVICE_STOP_PENDING); }
+  return NO_ERROR;
+}
+char *svcArgv[2];
+void WINAPI svcMain(DWORD, LPWSTR *) {
+  svcHandle = RegisterServiceCtrlHandlerExW(SVC_NAME, svcControl, nullptr);
+  if (!svcHandle) return;
+  svcReport(SERVICE_START_PENDING);
+  onListening = [] { svcReport(SERVICE_RUNNING); };
+  int r = relayMain(1, svcArgv);
+  svcReport(SERVICE_STOPPED, DWORD(r));
+}
+#endif
+
 }  // namespace
 
-int main(int argc, char **argv) {
+int relayMain(int argc, char **argv) {
   int port = 27420;
   bool journal = false;
   std::string config;
@@ -1673,7 +1869,13 @@ int main(int argc, char **argv) {
     else if (!std::strcmp(argv[i], "--log") && i + 1 < argc) {
       logFile = std::fopen(argv[++i], "a");
       if (!logFile) { std::fprintf(stderr, "impossible d'ouvrir le journal %s\n", argv[i]); return 1; }
-    } else { std::fprintf(stderr, "usage : %s [--port N] [--log fichier] [--journal] [--config scr_relay.ini]\n", argv[0]); return 1; }
+    } else {
+      std::fprintf(stderr, "usage : %s [--port N] [--log fichier] [--journal] [--config scr_relay.ini]\n", argv[0]);
+#ifdef _WIN32
+      std::fprintf(stderr, "        %s --installer-service | --desinstaller-service   (service Windows)\n", argv[0]);
+#endif
+      return 1;
+    }
   }
 #ifdef _WIN32
   // Windows (double-clic) : journal gardé par défaut dans scr_relay.log à côté du programme (plus de
@@ -1698,8 +1900,18 @@ int main(int argc, char **argv) {
     int e = sockErr();
     logf("impossible d'écouter sur le port %d : %s (un autre serveur tourne déjà ?)", port, errText(e));
 #ifdef _WIN32
-    std::printf("Appuyez sur Entrée pour fermer.\n"); std::getchar();
+    if (!asService) {
+      DWORD st = serviceState();
+      if (st == SERVICE_RUNNING || st == SERVICE_START_PENDING) {
+        std::printf("\nLe serveur relais tourne déjà comme service Windows (il démarre tout seul avec Windows).\n"
+                    "Tapez D puis Entrée pour désinstaller le service, ou seulement Entrée pour fermer : ");
+        std::fflush(stdout);
+        char line[16] = "";
+        if (std::fgets(line, sizeof line, stdin) && (line[0] == 'd' || line[0] == 'D')) serviceCommand(false);
+      } else { std::printf("Appuyez sur Entrée pour fermer.\n"); std::getchar(); }
+    }
 #endif
+    closeSock(ls);
     return 1;
   }
   nonBlock(ls);
@@ -1714,8 +1926,16 @@ int main(int argc, char **argv) {
        paramsText().c_str());
   logf("scr.ini des joueurs : relais = ADRESSE:%d (en réseau local : adresse ci-dessus ; par Internet : adresse", port);
   logf("publique de la box ou nom de domaine, avec le port TCP %d redirigé vers cette machine)", port);
+  if (asService) logf("lancé comme service Windows");
+  if (onListening) onListening();
   double lastDraw = 0, lastRate = now(), lastSummary = now();
-  for (;;) {
+  while (!stopRequested) {
+#ifdef _WIN32
+    if (live && _kbhit()) {
+      int k = _getch();
+      if (k == 's' || k == 'S') { wantService = true; break; }
+    }
+#endif
     std::vector<PollFd> pf;
     PollFd l0{}; l0.fd = ls; l0.events = POLLIN;
     pf.push_back(l0);
@@ -1809,4 +2029,41 @@ int main(int argc, char **argv) {
         it = t - it->second.last > BOT_BAN && it->second.until < t ? strikes.erase(it) : std::next(it);
     }
   }
+  // arrêt (service arrêté, ou touche S) : connexions fermées, port libéré
+  for (auto &kv : clients) closeSock(kv.first);
+  clients.clear();
+  closeSock(ls);
+  logf("arrêt du serveur relais");
+#ifdef _WIN32
+  if (wantService) {
+    std::printf("\x1b[2J\x1b[H");
+    std::fflush(stdout);
+    return serviceCommand(true);
+  }
+#endif
+  return 0;
+}
+
+int main(int argc, char **argv) {
+#ifdef _WIN32
+  for (int i = 1; i < argc; i++) {
+    if (!std::strcmp(argv[i], "--service")) {   // lancé par le gestionnaire de services
+      asService = true;
+      svcArgv[0] = argv[0]; svcArgv[1] = nullptr;
+      SERVICE_TABLE_ENTRYW table[] = {{const_cast<LPWSTR>(SVC_NAME), svcMain}, {nullptr, nullptr}};
+      if (!StartServiceCtrlDispatcherW(table)) {
+        std::fprintf(stderr, "--service est réservé au gestionnaire de services Windows ; utilisez --installer-service\n");
+        return 1;
+      }
+      return 0;
+    }
+    if (!std::strcmp(argv[i], "--installer-service") || !std::strcmp(argv[i], "--install-service")) {
+      return serviceCommand(true);
+    }
+    if (!std::strcmp(argv[i], "--desinstaller-service") || !std::strcmp(argv[i], "--uninstall-service")) {
+      return serviceCommand(false);
+    }
+  }
+#endif
+  return relayMain(argc, argv);
 }

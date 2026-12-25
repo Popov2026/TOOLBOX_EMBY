@@ -43,7 +43,8 @@ données. Façons de se trouver (menu « 4. Online Multiplayer » du jeu) :
     (menu « NAT / redirection de ports » de la box), puis donnez aux joueurs l'adresse publique de
     la box (ou un nom de domaine, par exemple une adresse DynDNS / No-IP) : relais = ADRESSE:27420.
   - Options : scr_relay.exe --port 30000 --log journal.txt
-             --journal : simple journal au lieu de l'affichage en direct (service, redirection)
+             --journal : simple journal au lieu de l'affichage en direct (redirection)
+             --installer-service / --desinstaller-service : service Windows (voir plus bas)
 
   La fenêtre affiche en direct (mise à jour chaque seconde) :
     - le port, les adresses de la machine, le nombre de joueurs et de parties en cours ;
@@ -60,9 +61,22 @@ données. Façons de se trouver (menu « 4. Online Multiplayer » du jeu) :
   Quand un joueur ouvre « 4. Online Multiplayer », son jeu teste le serveur (ligne « test du
   serveur par un jeu », une fraction de seconde) et affiche « En ligne - ping ... » ou « Hors ligne ».
 
-  Démarrage automatique avec Windows (en attendant une version « service Windows ») :
-  Planificateur de tâches > Créer une tâche > Déclencheur « Au démarrage », Action « Démarrer un
-  programme » = scr_relay.exe, avec « Exécuter même si l'utilisateur n'est pas connecté ».
+  Service Windows (démarre tout seul avec Windows, sans fenêtre, même sans session ouverte) :
+  - Installer : dans la fenêtre du serveur, appuyez sur la touche S (ou lancez
+    « scr_relay.exe --installer-service »). Windows demande l'autorisation d'administrateur :
+    acceptez. La fenêtre se ferme et le service « Serveur relais Stunt Car Racer » démarre.
+    Il tourne avec le compte limité « Service local », redémarre tout seul s'il s'arrête sur une
+    erreur, et une règle du pare-feu Windows (réseaux privés) autorise ses connexions.
+  - Placez d'abord le dossier du serveur à son endroit définitif (par exemple C:\ServeurRelais) :
+    le service lance scr_relay.exe à cet endroit. scr_relay.ini, scr_relay.log et scr_avis.txt
+    restent dans ce dossier.
+  - Après une modification de scr_relay.ini : redémarrez le service (services.msc > « Serveur
+    relais Stunt Car Racer » > Redémarrer), ou redémarrez le PC.
+  - Suivi : page d'administration (section 7) et scr_relay.log.
+  - Désinstaller : double-cliquez sur scr_relay.exe ; comme le service occupe déjà le port, la
+    fenêtre propose « Tapez D puis Entrée pour désinstaller le service ». Ou lancez
+    « scr_relay.exe --desinstaller-service ». Le service et la règle du pare-feu sont retirés.
+  - Nouvelle version : désinstallez le service, remplacez scr_relay.exe, puis réinstallez-le.
 
 
 2. Serveur Linux (VPS ou machine à la maison)
@@ -250,7 +264,8 @@ data along. Ways to find each other (the game's "4. Online Multiplayer" menu):
     (the router's "NAT / port forwarding" menu), then give the players the router's public
     address (or a domain name, for example a DynDNS / No-IP address): relais = ADDRESS:27420.
   - Options: scr_relay.exe --port 30000 --log journal.txt
-             --journal : plain log instead of the live display (service, redirection)
+             --journal : plain log instead of the live display (redirection)
+             --install-service / --uninstall-service : Windows service (see below)
 
   The window shows live (updated every second):
     - the port, the machine's addresses, the number of players and of races in progress;
@@ -268,9 +283,23 @@ data along. Ways to find each other (the game's "4. Online Multiplayer" menu):
   serveur par un jeu" = server test by a game, a fraction of a second) and shows "En ligne -
   ping ..." (online) or "Hors ligne" (offline).
 
-  Starting automatically with Windows (until there is a "Windows service" version):
-  Task Scheduler > Create Task > Trigger "At startup", Action "Start a program" =
-  scr_relay.exe, with "Run whether user is logged on or not".
+  Windows service (starts by itself with Windows, without a window, even when nobody is logged on):
+  - Install: in the server window, press the S key (or run "scr_relay.exe --install-service").
+    Windows asks for administrator permission: accept. The window closes and the service
+    "Serveur relais Stunt Car Racer" starts. It runs under the limited "Local Service" account,
+    restarts by itself if it stops on an error, and a Windows firewall rule (private networks)
+    allows its connections.
+  - First put the server folder at its final place (for example C:\RelayServer): the service
+    runs scr_relay.exe from there. scr_relay.ini, scr_relay.log and scr_avis.txt stay in that
+    folder.
+  - After changing scr_relay.ini: restart the service (services.msc > "Serveur relais Stunt Car
+    Racer" > Restart), or restart the PC.
+  - Monitoring: the administration page (section 7) and scr_relay.log.
+  - Uninstall: double-click scr_relay.exe; since the service already uses the port, the window
+    offers "Tapez D puis Entrée pour désinstaller le service" (type D then Enter to uninstall the
+    service). Or run "scr_relay.exe --uninstall-service". The service and the firewall rule are
+    removed.
+  - New version: uninstall the service, replace scr_relay.exe, then install it again.
 
 
 2. Linux server (VPS or a machine at home)
