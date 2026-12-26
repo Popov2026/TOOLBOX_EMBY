@@ -62,8 +62,8 @@ données. Façons de se trouver (menu « 4. Online Multiplayer » du jeu) :
   serveur par un jeu », une fraction de seconde) et affiche « En ligne - ping ... » ou « Hors ligne ».
 
   Service Windows (démarre tout seul avec Windows, sans fenêtre, même sans session ouverte) :
-  - Installer : dans la fenêtre du serveur, appuyez sur la touche S (ou lancez
-    « scr_relay.exe --installer-service »). Windows demande l'autorisation d'administrateur :
+  - Installer : double-cliquez sur installer_service.bat (ou, dans la fenêtre du serveur,
+    appuyez sur la touche S ; ou lancez « scr_relay.exe --installer-service »). Windows demande l'autorisation d'administrateur :
     acceptez. La fenêtre se ferme et le service « Serveur relais Stunt Car Racer » démarre.
     Il tourne avec le compte limité « Service local », redémarre tout seul s'il s'arrête sur une
     erreur, et une règle du pare-feu Windows (réseaux privés) autorise ses connexions.
@@ -73,7 +73,7 @@ données. Façons de se trouver (menu « 4. Online Multiplayer » du jeu) :
   - Après une modification de scr_relay.ini : redémarrez le service (services.msc > « Serveur
     relais Stunt Car Racer » > Redémarrer), ou redémarrez le PC.
   - Suivi : page d'administration (section 7) et scr_relay.log.
-  - Désinstaller : double-cliquez sur scr_relay.exe ; comme le service occupe déjà le port, la
+  - Désinstaller : double-cliquez sur desinstaller_service.bat. Ou double-cliquez sur scr_relay.exe ; comme le service occupe déjà le port, la
     fenêtre propose « Tapez D puis Entrée pour désinstaller le service ». Ou lancez
     « scr_relay.exe --desinstaller-service ». Le service et la règle du pare-feu sont retirés.
   - Nouvelle version : désinstallez le service, remplacez scr_relay.exe, puis réinstallez-le.
@@ -284,7 +284,8 @@ data along. Ways to find each other (the game's "4. Online Multiplayer" menu):
   ping ..." (online) or "Hors ligne" (offline).
 
   Windows service (starts by itself with Windows, without a window, even when nobody is logged on):
-  - Install: in the server window, press the S key (or run "scr_relay.exe --install-service").
+  - Install: double-click installer_service.bat (or press the S key in the server window, or
+    run "scr_relay.exe --install-service").
     Windows asks for administrator permission: accept. The window closes and the service
     "Serveur relais Stunt Car Racer" starts. It runs under the limited "Local Service" account,
     restarts by itself if it stops on an error, and a Windows firewall rule (private networks)
@@ -295,7 +296,7 @@ data along. Ways to find each other (the game's "4. Online Multiplayer" menu):
   - After changing scr_relay.ini: restart the service (services.msc > "Serveur relais Stunt Car
     Racer" > Restart), or restart the PC.
   - Monitoring: the administration page (section 7) and scr_relay.log.
-  - Uninstall: double-click scr_relay.exe; since the service already uses the port, the window
+  - Uninstall: double-click desinstaller_service.bat. Or double-click scr_relay.exe; since the service already uses the port, the window
     offers "Tapez D puis Entrée pour désinstaller le service" (type D then Enter to uninstall the
     service). Or run "scr_relay.exe --uninstall-service". The service and the firewall rule are
     removed.

@@ -126,7 +126,7 @@ static const char *errText(int e) { return std::strerror(e); }
 #endif
 
 // version du serveur : toujours la même que celle du jeu (SCR_VERSION de src/main.cpp)
-#define SCR_RELAY_VERSION "v108"
+#define SCR_RELAY_VERSION "v109"
 
 int relayMain(int argc, char **argv);
 
