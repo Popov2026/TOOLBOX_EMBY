@@ -958,6 +958,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   r3d_.begin(W, H, c, sky);
   r3d_.setSky(P.sky, sky, frame_ / 50.0);
   r3d_.setFog(P.ultra, FOG, 14000, 0.62);
+  r3d_.setSunShadows(P.ultra);
 
   // sol et collines (au plus loin, dans l'ordre)
   const double gy = GROUND_RAW * HSCALE, R = 2e6;
@@ -1117,7 +1118,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   }
   if (P.ultra) { drawCornerBoards(c, tr, HSCALE, gy); drawBalloon(c, tr, gy, 0); drawBalloon(c, tr, gy, 1); drawBirds(c, gy); }
   if (opp && opp->valid) {
-    if (P.shadows) addShadow(*opp, HSCALE, track);
+    if (P.shadows && !(P.ultra && Renderer3D::gpu())) addShadow(*opp, HSCALE, track);   // Ultra sur carte graphique : vraie ombre
     addCar(*opp, HSCALE, m);
   }
   for (auto &g : ghosts) {   // autres joueurs (course à plusieurs) et place de leur nom au-dessus de la voiture
@@ -1131,7 +1132,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       if (surfaceRaw(tracks_[track & 7], g.pose.x, g.pose.z, g.pose.yRaw, s) && s > g.pose.yRaw && s - g.pose.yRaw < 260) g.pose.yRaw = s;
       hint_ = keepHint;
     }
-    if (P.shadows) addShadow(g.pose, HSCALE, track);
+    if (P.shadows && !(P.ultra && Renderer3D::gpu())) addShadow(g.pose, HSCALE, track);
     {   // roues : rotation propre à chaque joueur, selon la distance parcourue depuis l'image précédente
       GhostWheels &gw = ghostWheels_[g.id];
       // choc signalé par ce joueur (numéro de choc changé) : étincelles chez nous aussi

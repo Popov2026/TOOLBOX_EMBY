@@ -63,6 +63,7 @@ GLF(void, glRenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei))
 GLF(void, glFramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint))
 GLF(GLenum, glCheckFramebufferStatus, (GLenum))
 GLF(void, glActiveTexture, (GLenum))
+GLF(void, glDrawBuffers, (GLsizei, const GLenum *))
 #undef GLF
 
 bool loadGl() {
@@ -76,7 +77,7 @@ bool loadGl() {
   L(glGetUniformLocation) L(glUniform1i) L(glUniform1f) L(glUniform2f) L(glUniform3f) L(glUniform4f) L(glUniformMatrix3fv)
   L(glGenVertexArrays) L(glBindVertexArray) L(glGenBuffers) L(glBindBuffer) L(glBufferData) L(glVertexAttribPointer)
   L(glEnableVertexAttribArray) L(glGenFramebuffers) L(glBindFramebuffer) L(glFramebufferTexture2D) L(glGenRenderbuffers)
-  L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture)
+  L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture) L(glDrawBuffers)
 #undef L
   return ok;
 #endif
@@ -118,6 +119,25 @@ flat in vec4 vColor; flat in vec3 vMisc, vO, vU, vV, vR, vN; flat in vec4 vSW;
 uniform vec3 uCamPos;
 uniform float uFocal;
 uniform float uTrans;      // 1 : passe des surfaces semi-transparentes
+uniform int uShadowOn;      // ombres du soleil (carte des profondeurs vue du soleil)
+uniform sampler2D uShadow;
+uniform mat3 uLight;        // monde -> repère du soleil (droite, haut, direction)
+uniform vec4 uShadowBox;    // centre (x, y, z), demi-côté
+uniform float uShadowDepth; // demi-profondeur du volume
+float sunShadow(vec3 w) {
+  vec3 l = uLight * (w - uShadowBox.xyz);
+  vec2 uv = l.xy / uShadowBox.w * 0.5 + 0.5;
+  float d = l.z / uShadowDepth * 0.5 + 0.5;
+  if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0 || d >= 1.0) return 0.0;
+  vec2 ts = 1.0 / vec2(textureSize(uShadow, 0));
+  float bias = 0.0009, s = 0.0;
+  for (int y = -2; y <= 2; y++)
+    for (int x = -2; x <= 2; x++)
+      s += texture(uShadow, uv + vec2(float(x), float(y)) * ts * 1.25).r < d - bias ? 1.0 : 0.0;
+  s /= 25.0;
+  vec2 e = min(uv, 1.0 - uv);
+  return s * clamp(min(e.x, e.y) * 12.0, 0.0, 1.0);   // fondu au bord de la carte
+}
 uniform vec4 uFog;         // brume (mode Ultra) : couleur, distance caractéristique ; uFogMax = 0 : aucune
 uniform float uFogMax;
 uniform sampler2D uTex[4]; // sol (plaques), sol (détail), route, murs
@@ -301,6 +321,7 @@ void main() {
     float foot = dist / uFocal / max(0.08, cosI);
     c = shade(kind, c, uCamPos + vRel, foot);
   }
+  if (uShadowOn != 0 && uTrans < 0.5) c *= 1.0 - 0.45 * sunShadow(uCamPos + vRel);
   if (uFogMax > 0.0 && (vMisc.x < 0.0 || kind >= 0))   // pas le décor à profondeur fixée sans texture (collines)
     c = mix(c, uFog.rgb, uFogMax * (1.0 - exp(-length(vRel) / uFog.w)));
   oColor = vec4(c, vMisc.y);
@@ -397,6 +418,23 @@ void main() {
 
 // navigateur : relecture en RGBA octets seulement ; la passe finale range les canaux en BGRA,
 // soit l'ordre mémoire des pixels ARGB du jeu
+const char *VS_SHADOW = R"(#version 330 core
+layout(location = 0) in vec3 aCam;
+uniform mat3 uMt;
+uniform vec3 uCamPos;
+uniform mat3 uLight;
+uniform vec4 uShadowBox;
+uniform float uShadowDepth;
+void main() {
+  vec3 l = uLight * (uMt * aCam + uCamPos - uShadowBox.xyz);
+  gl_Position = vec4(l.xy / uShadowBox.w, l.z / uShadowDepth, 1.0);
+}
+)";
+const char *FS_SHADOW = R"(#version 330 core
+out vec4 oColor;
+void main() { oColor = vec4(1.0); }
+)";
+
 const char *FS_SWZ = R"(#version 330 core
 uniform sampler2D uImg;
 out vec4 oColor;
@@ -565,7 +603,28 @@ bool Gpu3D::build(std::string &err) {
   p_glGenFramebuffers(2, fbo_);
   glGenTextures(2, color_);
   p_glGenRenderbuffers(1, &depth_);
-  return glGetError() == GL_NO_ERROR || (err = L("erreur OpenGL à la préparation", "OpenGL error during setup"), false);
+  if (glGetError() != GL_NO_ERROR) { err = L("erreur OpenGL à la préparation", "OpenGL error during setup"); return false; }
+  // ombres du soleil : carte des profondeurs vue du soleil (unité de texture 6) ; facultatives : en
+  // cas d'échec (mémoire de la carte graphique), le rendu continue sans elles
+  progShadow_ = link(VS_SHADOW, FS_SHADOW, err);
+  if (!progShadow_) { err.clear(); return true; }
+  p_glUseProgram(progPoly_);
+  p_glUniform1i(p_glGetUniformLocation(progPoly_, "uShadow"), 6);
+  glGenTextures(1, &shadowTex_);
+  glBindTexture(GL_TEXTURE_2D, shadowTex_);
+  glTexImage2D(GL_TEXTURE_2D, 0, K_DEPTH24, SHADOW_N, SHADOW_N, 0, 0x1902 /* GL_DEPTH_COMPONENT */, GL_UNSIGNED_INT, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+  p_glGenFramebuffers(1, &shadowFbo_);
+  p_glBindFramebuffer(K_FB, shadowFbo_);
+  p_glFramebufferTexture2D(K_FB, K_DEPTH_ATT, GL_TEXTURE_2D, shadowTex_, 0);
+  { const GLenum none = GL_NONE; p_glDrawBuffers(1, &none); glReadBuffer(GL_NONE); }
+  if (glGetError() != GL_NO_ERROR || p_glCheckFramebufferStatus(K_FB) != K_FB_OK) { glDeleteTextures(1, &shadowTex_); shadowTex_ = 0; }   // sans ombres
+  p_glBindFramebuffer(K_FB, 0);
+  while (glGetError() != GL_NO_ERROR) {}
+  return true;
 }
 
 void Gpu3D::resize(int W, int H) {
@@ -676,6 +735,49 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   glDisable(GL_BLEND);
   p_glUniform1f(uTrans, 0.f);
   fill(r.polys_);
+  // ombres du soleil : profondeur de la scène vue du soleil (projection orthogonale), puis chaque
+  // pixel compare sa distance au soleil à celle de la carte
+  const bool shadows = r.sunShadows_ && shadowTex_ && progShadow_;
+  if (shadows) {
+    const double SL[3] = {0.42, 0.62, 0.48};   // vers le soleil (même côté que l'éclairage de la piste)
+    double sl = std::sqrt(SL[0] * SL[0] + SL[1] * SL[1] + SL[2] * SL[2]);
+    const double dz[3] = {-SL[0] / sl, -SL[1] / sl, -SL[2] / sl};   // direction de la lumière
+    double rx[3] = {dz[2], 0, -dz[0]}; double rl = std::hypot(rx[0], rx[2]); rx[0] /= rl; rx[2] /= rl;
+    const double up[3] = {dz[1] * rx[2] - dz[2] * rx[1], dz[2] * rx[0] - dz[0] * rx[2], dz[0] * rx[1] - dz[1] * rx[0]};
+    const double R = 7000, D = 30000;
+    // centre : devant la caméra, calé sur la grille des pixels de la carte (pas de scintillement)
+    double fx = r.M_[2][0], fz = r.M_[2][2], fl = std::hypot(fx, fz);
+    if (fl > 1e-6) { fx /= fl; fz /= fl; } else { fx = 0; fz = 0; }
+    double cx = c.pos.x + fx * R * 0.55, cy = c.pos.y, cz = c.pos.z + fz * R * 0.55;
+    const double tex = 2 * R / SHADOW_N;
+    double a = cx * rx[0] + cy * rx[1] + cz * rx[2], b = cx * up[0] + cy * up[1] + cz * up[2], d = cx * dz[0] + cy * dz[1] + cz * dz[2];
+    a = std::floor(a / tex) * tex; b = std::floor(b / tex) * tex;
+    cx = rx[0] * a + up[0] * b + dz[0] * d; cy = rx[1] * a + up[1] * b + dz[1] * d; cz = rx[2] * a + up[2] * b + dz[2] * d;
+    // matrice monde -> soleil, rangée en colonnes (lignes : droite, haut, direction)
+    const float lm[9] = {float(rx[0]), float(up[0]), float(dz[0]), float(rx[1]), float(up[1]), float(dz[1]), float(rx[2]), float(up[2]), float(dz[2])};
+    p_glUseProgram(progShadow_);
+    p_glUniformMatrix3fv(p_glGetUniformLocation(progShadow_, "uMt"), 1, GL_FALSE, mt);
+    p_glUniform3f(p_glGetUniformLocation(progShadow_, "uCamPos"), float(c.pos.x), float(c.pos.y), float(c.pos.z));
+    p_glUniformMatrix3fv(p_glGetUniformLocation(progShadow_, "uLight"), 1, GL_FALSE, lm);
+    p_glUniform4f(p_glGetUniformLocation(progShadow_, "uShadowBox"), float(cx), float(cy), float(cz), float(R));
+    p_glUniform1f(p_glGetUniformLocation(progShadow_, "uShadowDepth"), float(D));
+    p_glBindFramebuffer(K_FB, shadowFbo_);
+    glViewport(0, 0, SHADOW_N, SHADOW_N);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glDepthFunc(GL_LESS);
+    glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.5f, 2.f);
+    for (const Run &run : runs_)
+      if (!run.fixed) glDrawElements(GL_TRIANGLES, GLsizei(run.count), GL_UNSIGNED_INT, reinterpret_cast<const void *>(run.first * 4));
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    p_glBindFramebuffer(K_FB, fbo_[0]);
+    glViewport(0, 0, r.W_, r.H_);
+    p_glUseProgram(progPoly_);
+    p_glUniformMatrix3fv(p_glGetUniformLocation(progPoly_, "uLight"), 1, GL_FALSE, lm);
+    p_glUniform4f(p_glGetUniformLocation(progPoly_, "uShadowBox"), float(cx), float(cy), float(cz), float(R));
+    p_glUniform1f(p_glGetUniformLocation(progPoly_, "uShadowDepth"), float(D));
+    p_glActiveTexture(K_TEX0 + 6); glBindTexture(GL_TEXTURE_2D, shadowTex_);
+  }
+  p_glUniform1i(p_glGetUniformLocation(progPoly_, "uShadowOn"), shadows ? 1 : 0);
   for (const Run &run : runs_) {
     glDepthFunc(run.fixed ? GL_LEQUAL : GL_LESS);
     glDrawElements(GL_TRIANGLES, GLsizei(run.count), GL_UNSIGNED_INT, reinterpret_cast<const void *>(run.first * 4));
