@@ -88,7 +88,7 @@ if(EMSCRIPTEN)
   # (invoke_*) qu'Asyncify ne sait pas suspendre (« invalid state » au premier rendu de la main)
   target_compile_options(scr PRIVATE -sUSE_SDL=2)
   target_link_libraries(scr scrcore)
-  target_link_options(scr PRIVATE -sUSE_SDL=2 -fexceptions -O3
+  target_link_options(scr PRIVATE -sUSE_SDL=2 -sMAX_WEBGL_VERSION=2 -fexceptions -O3
     -sASYNCIFY -sASYNCIFY_IGNORE_INDIRECT=1 -sASYNCIFY_STACK_SIZE=1048576
     -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=134217728 -sSTACK_SIZE=2097152
     -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 -sENVIRONMENT=web -sFORCE_FILESYSTEM=1

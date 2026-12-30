@@ -3,7 +3,17 @@
 #include "lang.hpp"
 
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+// navigateur : WebGL2 (OpenGL ES 3.0) dans un canevas caché à part, à côté de celui du jeu
+#include <GLES3/gl3.h>
+#include <emscripten.h>
+#include <emscripten/html5.h>
+#ifndef APIENTRY
+#define APIENTRY
+#endif
+#else
 #include <SDL_opengl.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +23,11 @@ namespace scr {
 
 namespace {
 // fonctions OpenGL au-delà de la version 1.1, chargées à l'exécution
+#ifdef __EMSCRIPTEN__
+#define GLF(ret, name, args) auto *const p_##name = &name;   // fonctions WebGL liées directement
+#else
 #define GLF(ret, name, args) typedef ret(APIENTRY *name##_t) args; name##_t p_##name = nullptr;
+#endif
 GLF(GLuint, glCreateShader, (GLenum))
 GLF(void, glShaderSource, (GLuint, GLsizei, const GLchar *const *, const GLint *))
 GLF(void, glCompileShader, (GLuint))
@@ -52,6 +66,9 @@ GLF(void, glActiveTexture, (GLenum))
 #undef GLF
 
 bool loadGl() {
+#ifdef __EMSCRIPTEN__
+  return true;
+#else
   bool ok = true;
 #define L(name) ok = ok && (p_##name = reinterpret_cast<name##_t>(SDL_GL_GetProcAddress(#name))) != nullptr;
   L(glCreateShader) L(glShaderSource) L(glCompileShader) L(glGetShaderiv) L(glGetShaderInfoLog) L(glCreateProgram)
@@ -62,6 +79,7 @@ bool loadGl() {
   L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture)
 #undef L
   return ok;
+#endif
 }
 
 constexpr GLenum K_ARRAY = 0x8892, K_ELEMENT = 0x8893, K_STREAM = 0x88E0, K_FRAG = 0x8B30, K_VERT = 0x8B31,
@@ -377,7 +395,25 @@ void main() {
 }
 )";
 
-GLuint compile(GLenum type, const char *src, std::string &err) {
+// navigateur : relecture en RGBA octets seulement ; la passe finale range les canaux en BGRA,
+// soit l'ordre mémoire des pixels ARGB du jeu
+const char *FS_SWZ = R"(#version 330 core
+uniform sampler2D uImg;
+out vec4 oColor;
+void main() { oColor = texelFetch(uImg, ivec2(gl_FragCoord.xy), 0).bgra; }
+)";
+
+GLuint compile(GLenum type, const char *src0, std::string &err) {
+#ifdef __EMSCRIPTEN__
+  // WebGL2 : même source en GLSL ES 3.00, précision haute partout
+  std::string es = src0;
+  const std::string V = "#version 330 core";
+  if (es.compare(0, V.size(), V) == 0)
+    es = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;" + es.substr(V.size());
+  const char *src = es.c_str();
+#else
+  const char *src = src0;
+#endif
   GLuint s = p_glCreateShader(type);
   p_glShaderSource(s, 1, &src, nullptr);
   p_glCompileShader(s);
@@ -412,14 +448,47 @@ GLuint link(const char *vs, const char *fs, std::string &err) {
 }  // namespace
 
 Gpu3D::~Gpu3D() {
+#ifdef __EMSCRIPTEN__
+  if (webCtx_ > 0) emscripten_webgl_destroy_context(webCtx_);
+#else
   if (ctx_) SDL_GL_DeleteContext(ctx_);
   if (win_) SDL_DestroyWindow(win_);
+#endif
 }
 
 bool Gpu3D::init(std::string &err) {
 #ifdef __EMSCRIPTEN__
-  err = L("pas dans le navigateur", "not in the browser");   // version web : rendu sur le processeur
-  return false;
+  {
+    EM_ASM({
+      if (!document.getElementById('scrgl')) {
+        var c = document.createElement('canvas');
+        c.id = 'scrgl'; c.width = 16; c.height = 16; c.style.display = 'none';
+        document.body.appendChild(c);
+      }
+    });
+    const EMSCRIPTEN_WEBGL_CONTEXT_HANDLE prev = emscripten_webgl_get_current_context();
+    EmscriptenWebGLContextAttributes a;
+    emscripten_webgl_init_context_attributes(&a);
+    a.majorVersion = 2; a.minorVersion = 0;
+    a.alpha = false; a.depth = false; a.stencil = false; a.antialias = false;
+    a.preserveDrawingBuffer = false; a.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
+    webCtx_ = emscripten_webgl_create_context("#scrgl", &a);
+    if (webCtx_ <= 0) { err = L("WebGL2 indisponible", "WebGL2 unavailable"); webCtx_ = 0; return false; }
+    emscripten_webgl_make_context_current(webCtx_);
+    bool ok = build(err);
+    if (ok) {
+      progSwz_ = link(VS_FULL, FS_SWZ, err);
+      ok = progSwz_ != 0;
+      if (ok) { p_glUseProgram(progSwz_); p_glUniform1i(p_glGetUniformLocation(progSwz_, "uImg"), 5); }
+    }
+    if (ok) {
+      const char *r = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+      name_ = std::string("WebGL2 - ") + (r ? r : "?");
+    }
+    if (prev > 0) emscripten_webgl_make_context_current(prev);
+    ok_ = ok;
+    return ok;
+  }
 #endif
   SDL_Window *prevWin = SDL_GL_GetCurrentWindow();
   SDL_GLContext prevCtx = SDL_GL_GetCurrentContext();
@@ -471,7 +540,11 @@ bool Gpu3D::build(std::string &err) {
     const auto &lv = Renderer3D::mipLevels(t);
     for (size_t l = 0; l < lv.size(); l++) {
       const int n = 256 >> l;
+#ifdef __EMSCRIPTEN__
+      glTexImage2D(GL_TEXTURE_2D, GLint(l), 0x822D /* R16F : filtrable en WebGL2 */, n, n, 0, K_RED, GL_FLOAT, lv[l].data());
+#else
       glTexImage2D(GL_TEXTURE_2D, GLint(l), K_R32F, n, n, 0, K_RED, GL_FLOAT, lv[l].data());
+#endif
     }
     glTexParameteri(GL_TEXTURE_2D, K_LOD_BASE, 0);
     glTexParameteri(GL_TEXTURE_2D, K_LEVEL_MAX, GLint(lv.size()) - 1);
@@ -516,19 +589,30 @@ void Gpu3D::resize(int W, int H) {
 
 bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   if (!ok_ || failed_ || r.W_ <= 0 || r.H_ <= 0) return false;
+#ifdef __EMSCRIPTEN__
+  const EMSCRIPTEN_WEBGL_CONTEXT_HANDLE prevWeb = emscripten_webgl_get_current_context();
+  if (emscripten_webgl_make_context_current(webCtx_) != EMSCRIPTEN_RESULT_SUCCESS) { failed_ = true; return false; }
+  auto restore = [&] { if (prevWeb > 0) emscripten_webgl_make_context_current(prevWeb); };
+#else
   SDL_Window *prevWin = SDL_GL_GetCurrentWindow();
   SDL_GLContext prevCtx = SDL_GL_GetCurrentContext();
   if (SDL_GL_MakeCurrent(win_, ctx_) != 0) { failed_ = true; return false; }
+  auto restore = [&] { if (prevCtx) SDL_GL_MakeCurrent(prevWin, prevCtx); };
+#endif
   resize(r.W_, r.H_);
   p_glBindFramebuffer(K_FB, fbo_[0]);
-  if (p_glCheckFramebufferStatus(K_FB) != K_FB_OK) { failed_ = true; if (prevCtx) SDL_GL_MakeCurrent(prevWin, prevCtx); return false; }
+  if (p_glCheckFramebufferStatus(K_FB) != K_FB_OK) { failed_ = true; restore(); return false; }
   glViewport(0, 0, r.W_, r.H_);
   const Camera &c = r.cam_;
   float mt[9];
   for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) mt[i * 3 + j] = float(r.M_[i][j]);   // M en lignes = M^T en colonnes
   auto chan = [](uint32_t v, int sh) { return float((v >> sh) & 255) / 255.f; };
   glClearColor(chan(r.bg_, 16), chan(r.bg_, 8), chan(r.bg_, 0), 1.f);
+#ifdef __EMSCRIPTEN__
+  glClearDepthf(1.f);
+#else
   glClearDepth(1.0);
+#endif
   glDepthMask(GL_TRUE);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   if (r.sky_) {   // ciel derrière tout
@@ -620,12 +704,27 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     src = 1;
   }
   // relecture : ligne 0 de l'image OpenGL = haut de l'écran (projection retournée), pixels ARGB
+#ifdef __EMSCRIPTEN__
+  {   // canaux rangés en BGRA dans l'autre image, puis relus en octets RGBA (seul format sûr en WebGL)
+    const int dst = 1 - src;
+    p_glBindFramebuffer(K_FB, fbo_[dst]);
+    p_glUseProgram(progSwz_);
+    p_glActiveTexture(K_TEX0 + 5); glBindTexture(GL_TEXTURE_2D, color_[src]);
+    p_glBindVertexArray(vaoFull_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    src = dst;
+  }
+  p_glBindFramebuffer(K_FB, fbo_[src]);
+  glPixelStorei(GL_PACK_ALIGNMENT, 4);
+  glReadPixels(0, 0, r.W_, r.H_, GL_RGBA, GL_UNSIGNED_BYTE, out);
+#else
   p_glBindFramebuffer(K_FB, fbo_[src]);
   glPixelStorei(GL_PACK_ALIGNMENT, 4);
   glReadPixels(0, 0, r.W_, r.H_, K_BGRA, K_REV, out);
+#endif
   const bool good = glGetError() == GL_NO_ERROR;
   p_glBindFramebuffer(K_FB, 0);
-  if (prevCtx) SDL_GL_MakeCurrent(prevWin, prevCtx);
+  restore();
   if (!good) { failed_ = true; return false; }
   return true;
 }

@@ -28,6 +28,8 @@ class Gpu3D : public GpuBackend {
   void *ctx_ = nullptr;
   bool ok_ = false, failed_ = false;
   std::string name_;
+  int webCtx_ = 0;   // navigateur : contexte WebGL2
+  unsigned progSwz_ = 0;
   unsigned progPoly_ = 0, progSky_ = 0, progFxaa_ = 0, vao_ = 0, vaoFull_ = 0, vbo_ = 0, ibo_ = 0;
   unsigned tex_[5] = {}, fbo_[2] = {}, color_[2] = {}, depth_ = 0;
   int W_ = 0, H_ = 0;

@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-#define SCR_VERSION "v115"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
+#define SCR_VERSION "v116"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
 
 #include "banner.hpp"
 #include "hdview.hpp"
@@ -78,11 +78,7 @@ struct Options {
   std::string keyNames[6] = {"Up", "Down", "Left", "Right", "Space", "K"};   // touches : accélérer, freiner, gauche, droite, boost, klaxon
   bool engineV8 = false;
   bool french = false;   // langue des textes ajoutés : français (sinon anglais)
-#ifdef __EMSCRIPTEN__
-  bool openGl = false;   // navigateur : pas d'OpenGL de bureau
-#else
-  bool openGl = true;
-#endif   // rendu 3D HD sur la carte graphique (OpenGL) ; sinon sur le processeur   // son du moteur : V8 réaliste à la place du son d'origine
+  bool openGl = true;   // navigateur : WebGL2   // rendu 3D HD sur la carte graphique (OpenGL) ; sinon sur le processeur   // son du moteur : V8 réaliste à la place du son d'origine
   // multijoueur (câble « Computer Link » par le réseau)
   std::string relay;       // serveur relais : adresse[:port]
   std::string tntPath;     // circuits TNT : fichier SCR-TNT ou archive .lha (sinon cherché à côté du jeu)
@@ -707,6 +703,11 @@ int main(int argc, char **argv) {
     Renderer3D::setGpu(o.openGl && gpu.ok() ? &gpu : nullptr);
   };
   setupGpu();
+#ifdef __EMSCRIPTEN__
+  // navigateur : la carte graphique dessine la 3D (WebGL2) : pleine HD, sauf résolution choisie
+  if (gpu.ok() && o.hdW == 960 && o.hdH == 540) { o.hdW = 1920; o.hdH = 1080; }
+  std::fprintf(stderr, "rendu 3D : %s %dx%d\n", gpu.ok() ? gpu.name().c_str() : "processeur", o.hdW, o.hdH);
+#endif
   SDL_Renderer *ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
   if (!ren) ren = SDL_CreateRenderer(win, -1, 0);
   SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 320, 200);
