@@ -771,7 +771,8 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
       const int R = 7;
       const double D = 95, RISE = 55, base = gy + 40;
       auto P = [&](double a, double depth, double y) { return Vec3{o.x + ax * a - fx * depth, y, o.z + az * a - fz * depth}; };
-      const uint32_t concrete = 0xffa6a39cu, dark = 0xff74716cu;
+      static const uint32_t SEATS[4] = {0xff2456b8u, 0xffd8d8d4u, 0xffd06a1cu, 0xff2f8a46u};   // Ultra : sièges colorés
+      const uint32_t concrete = params.ultra ? 0xffb4aea2u : 0xffa6a39cu, dark = params.ultra ? SEATS[sd % 4] : 0xff74716cu;
       { Vec3 q[4] = {P(-hl, 0, gy), P(hl, 0, gy), P(hl, 0, base), P(-hl, 0, base)}; face(q, 4, dark); }   // muret avant
       for (int r = 0; r < R; r++) {
         const double y = base + r * RISE, d0 = r * D, d1 = d0 + D;
@@ -787,6 +788,18 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
       }
       const double dB = R * D, yTop = base + (R - 1) * RISE, yRoof = yTop + 190;
       { Vec3 q[4] = {P(hl, dB, gy), P(-hl, dB, gy), P(-hl, dB, yRoof), P(hl, dB, yRoof)}; face(q, 4, concrete); }   // mur du fond
+      if (params.ultra) {   // Ultra : bandes de couleur au dos et sur les flancs (couleur du toit), un peu en saillie
+        const uint32_t band = ROOF[sd % 4];
+        const double b0 = yRoof - 120, b1 = yRoof - 60;
+        { Vec3 q[4] = {P(hl, dB + 3, b0), P(-hl, dB + 3, b0), P(-hl, dB + 3, b1), P(hl, dB + 3, b1)}; face(q, 4, band); }
+        { Vec3 q[4] = {P(hl, dB + 3, gy), P(-hl, dB + 3, gy), P(-hl, dB + 3, gy + 50), P(hl, dB + 3, gy + 50)}; face(q, 4, 0xff6c6860u); }
+        for (int sg = -1; sg <= 1; sg += 2) {
+          const double e = sg * (hl + 3);
+          Vec3 q[4] = {P(e, dB * 0.55, b0 - 40), P(e, dB, b0), P(e, dB, b1), P(e, dB * 0.55, b1 - 40)};
+          if (sg > 0) face(q, 4, band);
+          else { Vec3 w[4] = {q[3], q[2], q[1], q[0]}; face(w, 4, band); }
+        }
+      }
       for (int sgn = -1; sgn <= 1; sgn += 2) {   // flancs
         Vec3 q[5] = {P(sgn * hl, 0, gy), P(sgn * hl, dB, gy), P(sgn * hl, dB, yRoof), P(sgn * hl, dB * 0.15, yTop + 40), P(sgn * hl, 0, base)};
         if (sgn > 0) face(q, 5, concrete);
@@ -948,6 +961,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       r3d_.poly(sq, 4, pal(15));
     }
   }
+  if (P.ultra) drawCornerBoards(c, tr, HSCALE, gy);
   if (opp && opp->valid) {
     if (P.shadows) addShadow(*opp, HSCALE, track);
     addCar(*opp, HSCALE, m);
@@ -1001,6 +1015,60 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   if (P.particles) drawParticles(c);
   r3d_.setAntialias(P.antialias && W > 400);
   r3d_.finish(out);
+}
+
+// Ultra : panneaux de virage (fond bleu, flèche blanche vers le sens du virage) à l'extérieur de
+// l'entrée de chaque virage, au niveau de la route, sur un poteau qui descend jusqu'au sol
+void HdView::drawCornerBoards(const Camera &c, const Track &tr, double hs, double gy) {
+  const size_t n = tr.secs.size();
+  if (n < 4) return;
+  auto mid = [&](const Section &s) { return std::pair<double, double>{(s.lx + s.rx) * 0.5, (s.lz + s.rz) * 0.5}; };
+  auto turnAt = [&](size_t i) {   // virage signé à la section i (< 0 : à droite)
+    auto a = mid(tr.secs[i]), b = mid(tr.secs[(i + 1) % n]), d = mid(tr.secs[(i + 2) % n]);
+    double d1x = b.first - a.first, d1z = b.second - a.second, d2x = d.first - b.first, d2z = d.second - b.second;
+    double l1 = std::hypot(d1x, d1z), l2 = std::hypot(d2x, d2z);
+    return l1 > 1 && l2 > 1 ? (d1x * d2z - d1z * d2x) / (l1 * l2) : 0.0;
+  };
+  for (size_t i = 0; i < n; i++) {
+    const double t = turnAt(i);
+    if (std::fabs(t) <= 0.03 || std::fabs(turnAt((i + n - 1) % n)) > 0.03) continue;   // entrée de virage seulement
+    const Section &S = tr.secs[i], &Nx = tr.secs[(i + 1) % n];
+    auto a = mid(S), b = mid(Nx);
+    double fx = b.first - a.first, fz = b.second - a.second, fl = std::hypot(fx, fz);
+    if (fl < 1) continue;
+    fx /= fl; fz /= fl;
+    const bool right = t < 0;
+    // bord extérieur : gauche pour un virage à droite
+    const double ex = right ? S.lx : S.rx, ez = right ? S.lz : S.rz, ey = (right ? S.ly : S.ry) * hs;
+    const double rw = std::hypot(S.rx - S.lx, S.rz - S.lz);
+    const double ox = (right ? S.lx - S.rx : S.rx - S.lx) / std::max(1.0, rw), oz = (right ? S.lz - S.rz : S.rz - S.lz) / std::max(1.0, rw);
+    const double px = ex + ox * rw * 0.12, pz = ez + oz * rw * 0.12;   // un peu hors de la route
+    const double dist = std::hypot(px - c.pos.x, pz - c.pos.z);
+    if (dist > 30000) continue;
+    const double bw = rw * 0.42, bh = rw * 0.28, y0 = ey + rw * 0.1, y1 = y0 + bh;
+    const double rx = fz, rz = -fx;   // droite du pilote qui arrive
+    // poteau
+    {
+      const double w = rw * 0.02;
+      Vec3 q[4] = {{px - rx * w, gy, pz - rz * w}, {px + rx * w, gy, pz + rz * w}, {px + rx * w, y0, pz + rz * w}, {px - rx * w, y0, pz - rz * w}};
+      r3d_.poly(q, 4, 0xff8a8a8au);
+    }
+    const bool front = (c.pos.x - px) * -fx + (c.pos.z - pz) * -fz > 0;   // vu par le pilote qui arrive
+    auto at = [&](double u, double v, double off) { return Vec3{px + rx * u * bw * 0.5 - fx * off, y0 + (v + 0.5) * bh, pz + rz * u * bw * 0.5 - fz * off}; };
+    if (!front) { Vec3 q[4] = {at(1, -0.5, -2), at(-1, -0.5, -2), at(-1, 0.5, -2), at(1, 0.5, -2)}; r3d_.poly(q, 4, 0xff9a9a9au); continue; }
+    { Vec3 q[4] = {at(-1, -0.5, 0), at(1, -0.5, 0), at(1, 0.5, 0), at(-1, 0.5, 0)}; r3d_.poly(q, 4, 0xfff2f2f2u); }          // cadre blanc
+    { Vec3 q[4] = {at(-0.92, -0.42, 1), at(0.92, -0.42, 1), at(0.92, 0.42, 1), at(-0.92, 0.42, 1)}; r3d_.poly(q, 4, 0xff2456b8u); }   // fond bleu
+    const double sg = right ? 1 : -1;   // flèche : deux branches en chevron, pointe vers le virage
+    auto P2 = [&](double u, double v) { return at(u * sg, v, 2); };
+    for (int k = -1; k <= 1; k += 2) {   // deux chevrons côte à côte
+      const double o = k * 0.38;
+      Vec3 up[4] = {P2(o - 0.2, 0.34), P2(o + 0.0, 0.34), P2(o + 0.24, 0.0), P2(o + 0.04, 0.0)};
+      Vec3 dn[4] = {P2(o + 0.04, 0.0), P2(o + 0.24, 0.0), P2(o + 0.0, -0.34), P2(o - 0.2, -0.34)};
+      if (!right) { std::swap(up[0], up[1]); std::swap(up[2], up[3]); std::swap(dn[0], dn[1]); std::swap(dn[2], dn[3]); }
+      r3d_.poly(up, 4, 0xfff6f6f6u);
+      r3d_.poly(dn, 4, 0xfff6f6f6u);
+    }
+  }
 }
 
 // ombre d'une voiture : rectangle sombre semi-transparent posé sur la route sous la voiture (chaque
