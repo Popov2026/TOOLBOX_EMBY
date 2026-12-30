@@ -615,6 +615,34 @@ void HdView::addCar(const OppPose &o, double hs, const Machine &m, bool closed) 
       }
     }
   }
+  if (params.ultra) {
+    // Ultra : aileron arrière sur deux montants, arceau chromé sur le toit, bande bleue et pastilles
+    // blanches sur les flancs, deux pots d'échappement chromés à l'arrière
+    const uint32_t chrome = 0xffc8ccd2u, wingC = 0xff1c1e22u, stripe = 0xff2456b8u, disc = 0xfff2f2f2u;
+    box(-26, -22, 66, 126, -110, -104, chrome, chrome, chrome);   // montants de l'aileron, fixés sur l'arrière de la cabine
+    box(22, 26, 66, 126, -110, -104, chrome, chrome, chrome);
+    box(-56, 56, 126, 132, -130, -100, wingC, wingC, wingC);        // aile
+    box(-58, -55, 114, 138, -132, -98, stripe, stripe, stripe);     // dérives
+    box(55, 58, 114, 138, -132, -98, stripe, stripe, stripe);
+    for (int sg = -1; sg <= 1; sg += 2) box(sg * 20 - 6, sg * 20 + 6, 18, 28, -128, -110, 0xff3a3a3eu, chrome, 0xff0c0c0cu);   // échappements
+    // flancs : bande bleue en bas, pastille blanche avec un cercle bleu au milieu
+    const double zr = -120, zf = 150, yb = 28;
+    for (double side : {-1.0, 1.0}) {
+      const double x = side * 45.2;
+      Vec3 band[4] = {WB(x, yb + 6, zr + 4), WB(x, yb + 6, zf - 4), WB(x, yb + 16, zf - 4), WB(x, yb + 16, zr + 4)};
+      if (side > 0) { std::swap(band[1], band[3]); }
+      r3d_.poly(band, 4, stripe);
+      const double cz = 10, cy = 46;
+      Vec3 dsk[12], inner[12];
+      for (int k = 0; k < 12; k++) {
+        const double a = (side > 0 ? -1 : 1) * k * 2 * 3.14159265 / 12;
+        dsk[k] = WB(x + side * 0.4, cy + std::sin(a) * 13, cz + std::cos(a) * 13);
+        inner[k] = WB(x + side * 0.8, cy + std::sin(a) * 7, cz + std::cos(a) * 7);
+      }
+      r3d_.poly(dsk, 12, disc);
+      r3d_.poly(inner, 12, stripe);
+    }
+  }
   (void)dark; (void)grey;
 }
 
