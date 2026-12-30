@@ -141,6 +141,7 @@ class HdView {
   void drawScenery(const Camera &c, int track, double hs);
   void drawCornerBoards(const Camera &c, const Track &tr, double hs, double gy);
   void drawBalloon(const Camera &c, const Track &tr, double gy, int which);
+  void drawBirds(const Camera &c, double gy);
   void drawCockpitHd(const Machine &m, uint32_t *out, int W, int H, double s, double ox);
   void drawCockpitFront(uint32_t *out, int W, int H);
   void drawCrack(uint32_t *out, int W, int H, double s);

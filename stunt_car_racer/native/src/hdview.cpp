@@ -1115,7 +1115,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       }
     }
   }
-  if (P.ultra) { drawCornerBoards(c, tr, HSCALE, gy); drawBalloon(c, tr, gy, 0); drawBalloon(c, tr, gy, 1); }
+  if (P.ultra) { drawCornerBoards(c, tr, HSCALE, gy); drawBalloon(c, tr, gy, 0); drawBalloon(c, tr, gy, 1); drawBirds(c, gy); }
   if (opp && opp->valid) {
     if (P.shadows) addShadow(*opp, HSCALE, track);
     addCar(*opp, HSCALE, m);
@@ -1172,6 +1172,25 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
 }
 
 // Ultra : montgolfière qui tourne lentement autour du circuit, en se balançant
+// Ultra : vol d'oiseaux en V qui traverse le ciel en battant des ailes
+void HdView::drawBirds(const Camera &c, double gy) {
+  const double T = frame_ / 50.0;
+  for (int fl = 0; fl < 2; fl++) {
+    const double ang = T * 0.03 + fl * 2.6, rad = 5500 + fl * 2500;
+    const double hx = c.pos.x + std::cos(ang) * rad, hz = c.pos.z + std::sin(ang) * rad, hy = gy + 1900 + fl * 400;
+    const double dx = -std::sin(ang), dz = std::cos(ang);   // direction du vol
+    for (int b = 0; b < 7; b++) {
+      const int row = (b + 1) / 2, side = (b & 1) ? 1 : -1;
+      const double bx = hx - dx * row * 120 + dz * side * row * 110, bz = hz - dz * row * 120 - dx * side * row * 110;
+      const double by = hy + 20 * std::sin(T * 1.3 + b);
+      const double flap = 40 * std::sin(T * 9 + b * 1.7), wing = 70;
+      Vec3 L[3] = {{bx, by, bz}, {bx + dz * wing, by + flap, bz - dx * wing}, {bx - dx * 25, by, bz - dz * 25}};
+      Vec3 R[3] = {{bx, by, bz}, {bx - dx * 25, by, bz - dz * 25}, {bx - dz * wing, by + flap, bz + dx * wing}};
+      r3d_.poly(L, 3, 0xff2a2c30u); r3d_.poly(R, 3, 0xff2a2c30u);
+    }
+  }
+}
+
 void HdView::drawBalloon(const Camera &c, const Track &tr, double gy, int which) {
   if (tr.secs.empty()) return;
   double x0 = 1e18, x1 = -1e18, z0 = 1e18, z1 = -1e18;
@@ -1243,6 +1262,31 @@ void HdView::drawCornerBoards(const Camera &c, const Track &tr, double hs, doubl
     const double dist = std::hypot(px - c.pos.x, pz - c.pos.z);
     if (dist > 30000) continue;
     const double bw = rw * 0.42, bh = rw * 0.28, y0 = ey + rw * 0.1, y1 = y0 + bh;
+    if (dist < 14000) {   // mur de pneus noirs et blancs juste à l'extérieur du bord, à hauteur de la piste
+      const double tr = rw * 0.055;
+      for (int k = 0; k < 9; k++) {
+        const double along = (k - 2) * tr * 2.05, outw = tr * 1.15;
+        const double sx = ex + ox * outw + fx * along, sz = ez + oz * outw + fz * along;
+        for (int lvl = 0; lvl < 3; lvl++) {
+          const double ya = ey - tr * 0.2 + lvl * tr * 0.7, yb2 = ya + tr * 0.7;
+          const uint32_t col = ((k + lvl) & 1) ? 0xfff0f0f0u : 0xff1a1a1au;
+          Vec3 r0[8], r1[8];
+          for (int e = 0; e < 8; e++) {
+            const double a = e * PI / 4;
+            r0[e] = {sx + std::cos(a) * tr, ya, sz + std::sin(a) * tr};
+            r1[e] = {sx + std::cos(a) * tr, yb2, sz + std::sin(a) * tr};
+          }
+          for (int e = 0; e < 8; e++) {
+            const int e2 = (e + 1) & 7;
+            const double mx = (r0[e].x + r0[e2].x) / 2 - sx, mz = (r0[e].z + r0[e2].z) / 2 - sz;
+            if (mx * (c.pos.x - r0[e].x) + mz * (c.pos.z - r0[e].z) <= 0) continue;
+            Vec3 q[4] = {r0[e], r0[e2], r1[e2], r1[e]};
+            r3d_.poly(q, 4, shadeARGB(col, 0.75 + 0.3 * std::max(0.0, (mx * 0.6 + mz * 0.6) / tr)));
+          }
+          if (lvl == 2) { Vec3 top[8]; for (int e = 0; e < 8; e++) top[e] = r1[7 - e]; r3d_.poly(top, 8, 0xff0c0c0cu); }
+        }
+      }
+    }
     const double rx = fz, rz = -fx;   // droite du pilote qui arrive
     // poteau
     {
