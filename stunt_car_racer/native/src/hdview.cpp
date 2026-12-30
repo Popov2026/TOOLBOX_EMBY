@@ -836,8 +836,22 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   uint32_t sky = pal(7), ground = pal(13), hill = pal(5), hillFar = shadeARGB(pal(5), 1.25), road = pal(1),
            road2 = pal(2), line = pal(3), line2 = pal(9), wall = pal(10), wall2 = pal(15);
   const double HSCALE = P.hScale;
+  // graphismes Ultra : herbe, asphalte, lignes blanches et bordures bleues et blanches dans les virages,
+  // collines et lointain voilés par une brume bleutée (couleurs à nous, indépendantes de la palette)
+  const uint32_t FOG = 0xffc4d2e0u;
+  auto toward = [](uint32_t a, uint32_t b, double k) {
+    auto ch = [&](int sh) { return uint32_t(((a >> sh) & 255) * (1 - k) + ((b >> sh) & 255) * k + 0.5) << sh; };
+    return 0xff000000u | ch(16) | ch(8) | ch(0);
+  };
+  const uint32_t KERB_A = 0xff2456b8u, KERB_B = 0xfff0f0f0u, EDGE = 0xffe6e6e2u;
+  if (P.ultra) {
+    ground = 0xff5b8c3au;
+    hill = toward(0xff4c7a50u, FOG, 0.42); hillFar = toward(0xff5f8a78u, FOG, 0.62);
+    road = 0xff5e6166u; road2 = 0xff585b60u;
+  }
   r3d_.begin(W, H, c, sky);
   r3d_.setSky(P.sky, sky, frame_ / 50.0);
+  r3d_.setFog(P.ultra, FOG, 14000, 0.62);
 
   // sol et collines (au plus loin, dans l'ordre)
   const double gy = GROUND_RAW * HSCALE, R = 2e6;
@@ -869,6 +883,16 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   for (size_t i = 0; i < n; i++) {
     const Section &A = tr.secs[i], &B = tr.secs[(i + 1) % n];
     uint32_t lc = (i & 1) ? line : line2;   // lignes de bord : jaune et rouge sombre, une section sur deux (comme l'original)
+    double lwS = lw;
+    if (P.ultra) {   // virage (le cap de la route tourne) : bordure large bleue et blanche ; sinon ligne blanche
+      const Section &Cn = tr.secs[(i + 2) % n];
+      double d1x = (B.lx + B.rx - A.lx - A.rx), d1z = (B.lz + B.rz - A.lz - A.rz);
+      double d2x = (Cn.lx + Cn.rx - B.lx - B.rx), d2z = (Cn.lz + Cn.rz - B.lz - B.rz);
+      double l1 = std::hypot(d1x, d1z), l2 = std::hypot(d2x, d2z);
+      double turn = l1 > 1 && l2 > 1 ? std::fabs(d1x * d2z - d1z * d2x) / (l1 * l2) : 0;
+      if (turn > 0.03) { lc = (i & 1) ? KERB_A : KERB_B; lwS = 0.06; }
+      else lc = EDGE;
+    }
     Vec3 aL{A.lx, A.ly * HSCALE, A.lz}, aR{A.rx, A.ry * HSCALE, A.rz}, bL{B.lx, B.ly * HSCALE, B.lz}, bR{B.rx, B.ry * HSCALE, B.rz};
     // flancs jusqu'au sol, rouges et blancs en alternance par pièce
     uint32_t wc = (A.piece & 1) ? wall2 : wall;
@@ -893,7 +917,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
     }
     uint32_t rc = (A.piece & 1) ? road2 : road;
     auto lerp = [](const Vec3 &a, const Vec3 &b, double t) { return Vec3{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t}; };
-    Vec3 aL1 = lerp(aL, aR, lw), aR1 = lerp(aR, aL, lw), bL1 = lerp(bL, bR, lw), bR1 = lerp(bR, bL, lw);
+    Vec3 aL1 = lerp(aL, aR, lwS), aR1 = lerp(aR, aL, lwS), bL1 = lerp(bL, bR, lwS), bR1 = lerp(bR, bL, lwS);
     Vec3 mid[4] = {aL1, aR1, bR1, bL1};
     // en triangles : sur un virage relevé, les 4 coins d'une section ne sont pas coplanaires
     auto quad = [&](const Vec3 *q, uint32_t col) {

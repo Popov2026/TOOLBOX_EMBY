@@ -67,6 +67,9 @@ class Renderer3D {
   // ciel (là où rien n'est dessiné) : dégradé de l'horizon au zénith à partir de la couleur de base,
   // soleil et nuages qui dérivent (t en secondes) ; sinon couleur unie de begin()
   void setSky(bool on, uint32_t base, double t) { sky_ = on; skyBase_ = base; skyT_ = t; }
+  // brume de distance (mode Ultra) : les surfaces prennent la couleur c à mesure qu'elles s'éloignent,
+  // part = amax · (1 − exp(−distance / d)) ; le décor à profondeur fixée (collines) n'est pas touché
+  void setFog(bool on, uint32_t c = 0, double d = 1, double amax = 0) { fog_ = on; fogC_ = c; fogD_ = d; fogMax_ = amax; }
   void finish(uint32_t *out);   // rastérisation (multi-cœurs) dans out (W×H ARGB)
   int threads() const { return threads_; }
   static void warmTextures();   // précalcule les textures (sinon au premier rendu détaillé)
@@ -91,6 +94,8 @@ class Renderer3D {
   void shadeBand(uint32_t *out, int k, int n);    // ombrage différé des surfaces texturées
   void skyBand(uint32_t *out, int k, int n);      // ciel des pixels vides
   bool sky_ = false; uint32_t skyBase_ = 0; double skyT_ = 0;
+  bool fog_ = false; uint32_t fogC_ = 0; double fogD_ = 1, fogMax_ = 0;
+  uint32_t fogged(uint32_t c, double dist) const;
   int W_ = 0, H_ = 0, threads_ = 1;
   Camera cam_;
   double cyw_, syw_, cp_, sp_, cr_, sr_;

@@ -66,7 +66,7 @@
   .tag.req { background: rgba(227,57,43,.18); color: #ff8a80; }
   input[type=file] { display: none; }
   /* deux lancements : HD modernisée (rouge) ou Classique 1989 */
-  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 6px; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-top: 6px; }
   .mode { font: inherit; border: 0; border-radius: 12px; color: #fff; cursor: pointer; padding: 10px 10px 14px; text-align: center; }
   .mode img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; margin-bottom: 10px; }
   .mode:disabled img { opacity: .55; }
@@ -74,6 +74,8 @@
   .mode span { display: block; font-size: 13px; opacity: .9; margin-top: 2px; }
   #playHd { background: linear-gradient(180deg, #f04a3a, #b8241a); box-shadow: 0 8px 24px rgba(227,57,43,.35); }
   #playClassic { background: linear-gradient(180deg, #4b5a68, #2c3640); }
+  #playUltra { background: linear-gradient(180deg, #2f7fe0, #1c4fa6); box-shadow: 0 8px 24px rgba(47,127,224,.35); }
+  @media (max-width: 640px) { .modes { grid-template-columns: 1fr; } }
   .mode:disabled { background: #39424c; box-shadow: none; cursor: default; color: #9aa6b2; }
   .note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
   #status { color: var(--accent2); font-size: 14px; min-height: 1.3em; margin-top: 8px; }
@@ -216,6 +218,7 @@
         <input id="fileTrk" type="file" accept=".trk,.TRK">
         <p class="note edlink"><a href="editor.html" data-t="edLink">✏️ Circuit editor: create and modify your circuits</a></p>
         <div class="modes">
+          <button class="mode" id="playUltra" disabled><img src="mode_ultra.jpg" alt="" width="480" height="270"><b data-t="playUltra">Ultra</b><span data-t="playUltraSub">HD plus grass, asphalt, kerbs and distance haze</span></button>
           <button class="mode" id="playHd" disabled><img src="mode_hd.jpg" alt="" width="480" height="270"><b data-t="playHd">Play HD</b><span data-t="playHdSub">Modernised: scenery, textures, V8</span></button>
           <button class="mode" id="playClassic" disabled><img src="mode_classic.jpg" alt="" width="480" height="270"><b data-t="playClassic">Classic</b><span data-t="playClassicSub">1989 look, high resolution, no extras</span></button>
         </div>
@@ -322,7 +325,7 @@
     tagline: "Le classique Atari ST de Geoff Crammond (1989) dans votre navigateur — en HD, avec des courses en ligne.",
     ready: 'Préparez-vous', disk: 'Disquette Atari ST', required: 'obligatoire', 
     diskSub: 'Votre propre image de la disquette Stunt Car Racer. Déposez-la ici ou cliquez.',
-    playHd: 'Jouer en HD', playHdSub: 'Modernisée : décor, textures, V8', playClassic: 'Classique', playClassicSub: 'Le look 1989 en haute résolution, sans ajouts',
+    playHd: 'Jouer en HD', playHdSub: 'Modernisée : décor, textures, V8', playUltra: 'Ultra', playUltraSub: 'La HD avec herbe, asphalte, bordures et brume au loin', playClassic: 'Classique', playClassicSub: 'Le look 1989 en haute résolution, sans ajouts',
     privacy: "Vos fichiers restent dans ce navigateur : rien n'est envoyé, et ils sont gardés pour vos prochaines visites. Aucune donnée du jeu n'est fournie avec cette page.",
     keysTitle: 'Touches', kF1: '<b>Menu</b> – options : langue, son, HD, décor, touches, en ligne…',
     kF8: "<b>Ancien / nouveau</b> – bascule entre le jeu d'origine de 1989 et la nouvelle version HD",
@@ -393,7 +396,7 @@
   function refresh() {
     $('slotDisk').classList.toggle('ready', haveDisk);
     $('stDisk').textContent = haveDisk ? '✓ ' + T('ok') : T('missing');
-    $('playHd').disabled = $('playClassic').disabled = !(ready && haveDisk);
+    $('playUltra').disabled = $('playHd').disabled = $('playClassic').disabled = !(ready && haveDisk);
   }
 
   // joueurs en ligne : demandé au serveur relais par le jeu lui-même
@@ -672,10 +675,11 @@
     setInterval(save, 5000);                  // options changées dans le jeu (scr.ini)
     window.addEventListener('beforeunload', save);
     const hd = hdReady ? await hdReady : false;
-    const args = [DISK, '--ini', INI, mode === 'classic' ? '--classic' : '--modern'].concat(haveTrk ? ['--tnt', TRK, '--circuits', 'tnt'] : []).concat(hd ? ['--hddir', '/hd'] : []);
+    const args = [DISK, '--ini', INI, mode === 'classic' ? '--classic' : mode === 'ultra' ? '--ultra' : '--modern'].concat(haveTrk ? ['--tnt', TRK, '--circuits', 'tnt'] : []).concat(hd ? ['--hddir', '/hd'] : []);
     try { Module.callMain(args); } catch (e) { if (e !== 'unwind' && !(e && e.name === 'ExitStatus')) console.error(e); }
   }
   $('playHd').addEventListener('click', () => start('modern'));
+  $('playUltra').addEventListener('click', () => start('ultra'));
   $('playClassic').addEventListener('click', () => start('classic'));
   window.addEventListener('keydown', (e) => {
     if (!running) { if (e.key === 'Enter') start('modern'); return; }

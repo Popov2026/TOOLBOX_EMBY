@@ -16,6 +16,13 @@ Renderer3D::Renderer3D() {
 #endif
 }
 
+uint32_t Renderer3D::fogged(uint32_t c, double dist) const {
+  const double a = fogMax_ * (1 - std::exp(-dist / fogD_));
+  const uint32_t k = uint32_t(std::clamp(a, 0.0, 1.0) * 256), nk = 256 - k;
+  return 0xff000000u | (((((c >> 16) & 255) * nk + ((fogC_ >> 16) & 255) * k) >> 8) << 16) |
+         (((((c >> 8) & 255) * nk + ((fogC_ >> 8) & 255) * k) >> 8) << 8) | (((c & 255) * nk + (fogC_ & 255) * k) >> 8);
+}
+
 void Renderer3D::begin(int W, int H, const Camera &cam, uint32_t background) {
   W_ = W; H_ = H; cam_ = cam; bg_ = background;
   cyw_ = std::cos(cam.yaw); syw_ = std::sin(cam.yaw);
@@ -539,6 +546,19 @@ void Renderer3D::rasterBand(uint32_t *out, int k, int n) {
   }
   if (sky_) skyBand(out, k, n);
   if (!texs_.empty()) shadeBand(out, k, n);
+  if (fog_) {   // brume des surfaces unies (les texturées l'ont reçue dans shadeBand) ; pas le décor fixé
+    for (int y = k; y < H_; y += n) {
+      uint32_t *o = out + size_t(y) * W_;
+      const float *zb = &zbuf_[size_t(y) * W_];
+      const int32_t *id = &idbuf_[size_t(y) * W_];
+      const double dy = (y + 0.5 - cam_.cy) / cam_.focalY;
+      for (int x = 0; x < W_; x++) {
+        if (id[x] >= 0 || zb[x] < 1e-9f) continue;
+        const double dx = (x + 0.5 - cam_.cx) / cam_.focal, z = 1.0 / zb[x];
+        o[x] = fogged(o[x], z * std::sqrt(1 + dx * dx + dy * dy));
+      }
+    }
+  }
   // surfaces semi-transparentes (ombres, fumée) : par-dessus l'image, sans écrire la profondeur
   for (const SPoly &p : trans_) {
     int ry0 = std::max(0, int(std::ceil(p.ymin - 0.5f))), ry1 = std::min(H_, int(std::ceil(p.ymax - 0.5f)));
@@ -601,7 +621,10 @@ void Renderer3D::shadeBand(uint32_t *out, int k, int n) {
       };
       const bool interp = tp.t.kind == TEX_GROUND || tp.t.kind == TEX_ROAD || tp.t.kind == TEX_WALL;
       if (!interp) {
-        for (int xx = x; xx < xe; xx++) { Vec3 P; double foot; exact(xx, P, foot); o[xx] = shade(tp, o[xx], P, foot); }
+        for (int xx = x; xx < xe; xx++) {
+          Vec3 P; double foot; exact(xx, P, foot); o[xx] = shade(tp, o[xx], P, foot);
+          if (fog_) o[xx] = fogged(o[xx], std::sqrt((P.x - cam_.pos.x) * (P.x - cam_.pos.x) + (P.y - cam_.pos.y) * (P.y - cam_.pos.y) + (P.z - cam_.pos.z) * (P.z - cam_.pos.z)));
+        }
       } else {
         // points exacts tous les 16 pixels, interpolation linéaire entre eux (écart de perspective invisible)
         for (int s0 = x; s0 < xe; s0 += 16) {
@@ -614,7 +637,9 @@ void Renderer3D::shadeBand(uint32_t *out, int k, int n) {
           int last = std::min(xe, s0 + 16);
           for (int xx = s0; xx < last; xx++) {
             int j = xx - s0;
-            o[xx] = shade(tp, o[xx], Vec3{P0.x + dP.x * j, P0.y + dP.y * j, P0.z + dP.z * j}, f0 + df * j);
+            const Vec3 Pj{P0.x + dP.x * j, P0.y + dP.y * j, P0.z + dP.z * j};
+            o[xx] = shade(tp, o[xx], Pj, f0 + df * j);
+            if (fog_) o[xx] = fogged(o[xx], std::sqrt((Pj.x - cam_.pos.x) * (Pj.x - cam_.pos.x) + (Pj.y - cam_.pos.y) * (Pj.y - cam_.pos.y) + (Pj.z - cam_.pos.z) * (Pj.z - cam_.pos.z)));
           }
         }
       }

@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-#define SCR_VERSION "v109"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
+#define SCR_VERSION "v110"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
 
 #include "banner.hpp"
 #include "hdview.hpp"
@@ -67,6 +67,7 @@ struct Options {
 #endif
   std::string hdDir;
   bool highDetail = false; // détails élevés au démarrage (touche F5)
+  bool ultra = false;      // graphismes Ultra (HD) : herbe, asphalte, bordures de virage, brume de distance
   bool shadows = true, particles = true, antialias = true, sky = true, scenery = true;   // HD : ombres, étincelles et fumée, lissage, ciel, décor
   int density = 1;   // densité du décor (1 à 4) : arbres, panneaux, tribunes, voitures garées
   bool hdTextures = true;   // images HD du dossier hd/ (cockpit, sprites)
@@ -142,6 +143,7 @@ void setOption(Options &o, const std::string &key, const std::string &val) {
   else if (key == "boostuse") o.tuning.boostUse = d();
   else if (key == "shock") o.tuning.shockTolerance = std::atoi(val.c_str());
   else if (key == "ombres" || key == "shadows") o.shadows = val != "0";
+  else if (key == "ultra") o.ultra = val != "0";
   else if (key == "particules" || key == "particles") o.particles = val != "0";
   else if (key == "lissage" || key == "antialias") o.antialias = val != "0";
   else if (key == "ciel" || key == "sky") o.sky = val != "0";
@@ -503,6 +505,11 @@ int main(int argc, char **argv) {
       o.engineV8 = false; o.crowd = false;
       continue;
     }
+    if (a == "--ultra") {   // « Ultra » : la version HD avec les graphismes Ultra
+      o.hd = true; o.highDetail = true; o.hdTextures = true; o.scenery = true; o.sky = true; o.engineV8 = true; o.crowd = true;
+      o.density = std::max(o.density, 2); o.ultra = true;
+      continue;
+    }
     if (a == "--modern") {
       o.hd = true; o.highDetail = true; o.hdTextures = true; o.scenery = true; o.sky = true; o.engineV8 = true; o.crowd = true;
       o.density = std::max(o.density, 2);
@@ -513,7 +520,7 @@ int main(int argc, char **argv) {
                 "            [--gravity X] [--thrust X] [--brake X] [--timestep X] [--damping X]\n"
                 "            [--boostuse X] [--shock N] [--ini FILE]\n"
                 "            [--host | --joinlan | --join ADDRESS[:PORT] | --online CODE] [--relais SERVER[:PORT]] [--nom NAME]\n"
-                "            [--tnt SCR-TNT|archive.lha] [--circuits tnt] [--classic | --modern]\n"
+                "            [--tnt SCR-TNT|archive.lha] [--circuits tnt] [--classic | --modern | --ultra]\n"
                 "            DISK.st|GAME.PUT");
       return 0;
     }
@@ -645,7 +652,8 @@ int main(int argc, char **argv) {
   auto newView = [&] {
     view = std::make_unique<HdView>(*m);
     view->params.flameImages = o.hdTextures;   // flammes HD avec les autres textures HD
-    view->params.highDetail = highDetail;
+    view->params.highDetail = highDetail || o.ultra;
+    view->params.ultra = o.ultra;
     view->params.shadows = o.shadows; view->params.particles = o.particles; view->params.antialias = o.antialias; view->params.sky = o.sky; view->params.scenery = o.scenery; view->params.density = o.density;
     m->enableLayers(true);   // couches toujours suivies : F8 bascule sans délai
     hdImages = view->loadAssets(*m, o.hdTextures ? hdDir : "");
@@ -1131,6 +1139,7 @@ int main(int argc, char **argv) {
     it.push_back({L("Volume : ", "Volume: ") + std::to_string(int(std::lround(o.volume * 100))) + " %  < >", 1});
     it.push_back({L("Affichage HD : ", "HD display: ") + yn(hd) + "  (F8)", 2});
     it.push_back({L("Détails élevés : ", "High detail: ") + yn(highDetail) + "  (F5)", 3});
+    it.push_back({L("Graphismes Ultra : ", "Ultra graphics: ") + yn(o.ultra), 29});
     it.push_back({std::string(L("Rendu 3D : ", "3D renderer: ")) + (!o.openGl ? L("processeur", "CPU") : gpu.ok() ? L("carte graphique (OpenGL)", "graphics card (OpenGL)") : L("OpenGL indisponible", "OpenGL unavailable")), 26});
     it.push_back({L("Ombres des voitures : ", "Car shadows: ") + yn(o.shadows), 4});
     it.push_back({L("Étincelles et fumée : ", "Sparks and smoke: ") + yn(o.particles), 5});
@@ -1168,7 +1177,7 @@ int main(int argc, char **argv) {
       }
       case 2: hd = !hd; applyMode(true); if (!hd) SDL_SetWindowTitle(win, "Stunt Car Racer " SCR_VERSION); saveFlag({"hd"}, hd, "affichage HD (touche F8)"); break;
       case 3:
-        highDetail = !highDetail; view->params.highDetail = highDetail;
+        highDetail = !highDetail; view->params.highDetail = highDetail || o.ultra;
         if (highDetail && !hd) { hd = true; applyMode(true); }
         saveFlag({"details", "détails"}, highDetail, "détails élevés (touche F5)");
         break;
@@ -1197,6 +1206,12 @@ int main(int argc, char **argv) {
         }
         break;
       case 17: optOpen = false; break;
+      case 29:
+        o.ultra = !o.ultra; view->params.ultra = o.ultra;
+        if (o.ultra) { view->params.highDetail = true; if (!hd) { hd = true; applyMode(true); } }
+        else view->params.highDetail = highDetail;
+        saveFlag({"ultra"}, o.ultra, "graphismes Ultra (HD) : herbe, asphalte, bordures, brume / Ultra graphics");
+        break;
       case 28:
         o.joinChime = !o.joinChime;
         saveFlag({"sonnerie", "join_chime"}, o.joinChime, "multijoueur : sonnerie quand un joueur arrive / chime when a player arrives");
@@ -1440,7 +1455,7 @@ int main(int argc, char **argv) {
             setFullscreen(!isFullscreen());
           } else if (sc == SDL_SCANCODE_F5) {   // détails élevés (textures, roues rondes) ; passe en HD si besoin
             highDetail = !highDetail;
-            view->params.highDetail = highDetail;
+            view->params.highDetail = highDetail || o.ultra;
             if (highDetail && !hd) { hd = true; applyMode(true); }
           } else if (sc == SDL_SCANCODE_F7 && !haveTnt) {
             if (!kWeb)

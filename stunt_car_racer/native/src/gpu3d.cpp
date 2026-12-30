@@ -100,6 +100,8 @@ flat in vec4 vColor; flat in vec3 vMisc, vO, vU, vV, vR, vN; flat in vec4 vSW;
 uniform vec3 uCamPos;
 uniform float uFocal;
 uniform float uTrans;      // 1 : passe des surfaces semi-transparentes
+uniform vec4 uFog;         // brume (mode Ultra) : couleur, distance caractéristique ; uFogMax = 0 : aucune
+uniform float uFogMax;
 uniform sampler2D uTex[4]; // sol (plaques), sol (détail), route, murs
 out vec4 oColor;
 
@@ -281,6 +283,8 @@ void main() {
     float foot = dist / uFocal / max(0.08, cosI);
     c = shade(kind, c, uCamPos + vRel, foot);
   }
+  if (uFogMax > 0.0 && (vMisc.x < 0.0 || kind >= 0))   // pas le décor à profondeur fixée sans texture (collines)
+    c = mix(c, uFog.rgb, uFogMax * (1.0 - exp(-length(vRel) / uFog.w)));
   oColor = vec4(c, vMisc.y);
 }
 )";
@@ -576,6 +580,9 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   p_glUniformMatrix3fv(p_glGetUniformLocation(progPoly_, "uMt"), 1, GL_FALSE, mt);
   p_glUniform3f(p_glGetUniformLocation(progPoly_, "uCamPos"), float(c.pos.x), float(c.pos.y), float(c.pos.z));
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uFocal"), float(c.focal));
+  p_glUniform4f(p_glGetUniformLocation(progPoly_, "uFog"), float((r.fogC_ >> 16) & 255) / 255.f, float((r.fogC_ >> 8) & 255) / 255.f,
+                float(r.fogC_ & 255) / 255.f, float(r.fogD_));
+  p_glUniform1f(p_glGetUniformLocation(progPoly_, "uFogMax"), r.fog_ ? float(r.fogMax_) : 0.f);
   for (int t = 0; t < 4; t++) { p_glActiveTexture(K_TEX0 + GLenum(t)); glBindTexture(GL_TEXTURE_2D, tex_[t]); }
   const GLint uTrans = p_glGetUniformLocation(progPoly_, "uTrans");
   glEnable(GL_DEPTH_TEST);

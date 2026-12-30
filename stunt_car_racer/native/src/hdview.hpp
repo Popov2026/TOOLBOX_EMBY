@@ -49,6 +49,7 @@ struct HdParams {
   bool scenery = true;                     // décor autour des circuits : tribunes, panneaux, arbres
   int density = 1;                         // densité du décor, 1 à 4 (arbres, panneaux, tribunes, voitures garées)
   bool sky = true;                         // ciel dégradé avec soleil et nuages (sinon couleur unie d'origine)
+  bool ultra = false;                      // graphismes Ultra : herbe, asphalte, bordures de virage, brume de distance
 };
 
 class HdView {

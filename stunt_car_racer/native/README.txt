@@ -30,6 +30,8 @@ Page préc./suiv. circuit précédent/suivant (mode entraînement), F7 circuits 
 F1 menu d'options, F12 quitter.
 
 Menu d'options (F1, ou bouton Start de la manette) : son et volume, mode HD, détails élevés,
+graphismes Ultra (herbe, asphalte, bordures bleues et blanches dans les virages, brume au loin ;
+scr.ini : ultra = 1 ; lancement : scr --ultra),
 textures HD (images du dossier hd), ciel, décor et sa densité, encouragements de la foule et leur volume, ombres des voitures, étincelles et fumée, lissage des bords, plein écran, circuits d'origine /
 TNT, manette (et vibrations lors des chocs), touches de conduite (accélérer, freiner, gauche,
 droite, boost : Entrée puis la nouvelle touche ; les flèches restent actives pour les menus).
@@ -155,6 +157,8 @@ Page Up/Down previous/next track (practice mode), F7 original / TNT tracks,
 F1 options menu, F12 quit.
 
 Options menu (F1, or the gamepad's Start button): sound and volume, HD mode, high detail,
+Ultra graphics (grass, asphalt, blue and white kerbs in bends, distance haze; scr.ini: ultra = 1;
+launch: scr --ultra),
 HD textures (images from the hd folder), sky, scenery and its density, crowd cheering and its
 volume, car shadows, sparks and smoke, edge smoothing, full screen, original / TNT tracks,
 gamepad (and rumble on impacts), driving keys (accelerate, brake, left, right, boost: Enter

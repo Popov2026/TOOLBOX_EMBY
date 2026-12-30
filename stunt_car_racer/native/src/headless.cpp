@@ -53,6 +53,7 @@ int main(int argc, char **argv) {
     else if (a == "--up") up = true;
     else if (a == "--fire") fire = true;
     else if (a == "--details") hp.highDetail = true;
+    else if (a == "--ultra") { hp.ultra = true; hp.highDetail = true; }
     else if (a == "--wav" && i + 1 < argc) wav = argv[++i];
     else if (a == "--hddir" && i + 1 < argc) hdDir = argv[++i];
     else if (a == "--tnt" && i + 1 < argc) tntPath = argv[++i];
