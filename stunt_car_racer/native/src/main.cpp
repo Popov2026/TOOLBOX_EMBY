@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-#define SCR_VERSION "v111"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
+#define SCR_VERSION "v112"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
 
 #include "banner.hpp"
 #include "hdview.hpp"
@@ -507,7 +507,7 @@ int main(int argc, char **argv) {
     }
     if (a == "--ultra") {   // « Ultra » : la version HD avec les graphismes Ultra
       o.hd = true; o.highDetail = true; o.hdTextures = true; o.scenery = true; o.sky = true; o.engineV8 = true; o.crowd = true;
-      o.density = std::max(o.density, 2); o.ultra = true;
+      o.density = std::max(o.density, 3); o.ultra = true;
       continue;
     }
     if (a == "--modern") {

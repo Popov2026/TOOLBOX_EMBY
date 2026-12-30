@@ -768,8 +768,9 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
       static const uint32_t ROOF[4] = {0xffb82828u, 0xff2a4ea8u, 0xffe8e8e8u, 0xff2f7a3au};
       const double ax = o.fz, az = -o.fx;   // le long de la tribune
       const double fx = o.fx, fz = o.fz, L = o.len, hl = L / 2;
-      const int R = 7;
+      const int R = params.ultra ? 12 : 7;   // Ultra : tribunes plus hautes (12 rangs)
       const double D = 95, RISE = 55, base = gy + 40;
+      const double T = frame_ / 50.0;
       auto P = [&](double a, double depth, double y) { return Vec3{o.x + ax * a - fx * depth, y, o.z + az * a - fz * depth}; };
       static const uint32_t SEATS[4] = {0xff2456b8u, 0xffd8d8d4u, 0xffd06a1cu, 0xff2f8a46u};   // Ultra : sièges colorés
       const uint32_t concrete = params.ultra ? 0xffb4aea2u : 0xffa6a39cu, dark = params.ultra ? SEATS[sd % 4] : 0xff74716cu;
@@ -778,7 +779,19 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
         const double y = base + r * RISE, d0 = r * D, d1 = d0 + D;
         { Vec3 q[4] = {P(-hl, d0, y), P(-hl, d1, y), P(hl, d1, y), P(hl, d0, y)}; face(q, 4, concrete); }   // marche
         if (r + 1 < R) { Vec3 q[4] = {P(-hl, d1, y), P(hl, d1, y), P(hl, d1, y + RISE), P(-hl, d1, y + RISE)}; face(q, 4, dark); }
-        if (dist < 26000) {   // rangée de spectateurs
+        if (dist < 26000 && params.ultra) {   // Ultra : la « ola » parcourt chaque rangée (tronçons soulevés en vague)
+          const int NS = std::max(2, int(L / 240));
+          for (int k = 0; k < NS; k++) {
+            const double a0 = -hl + 10 + (L - 20) * k / NS, a1 = -hl + 10 + (L - 20) * (k + 1) / NS;
+            const double ph = std::fmod(T * 0.6 + (sd % 7) * 0.13, 1.0) * (L + 900) - 450 - hl;   // front de vague
+            const double lift = 26 * std::exp(-std::pow(((a0 + a1) * 0.5 - ph) / 260, 2));
+            Vec3 q[4] = {P(a0, d0 + 40, y + lift), P(a1, d0 + 40, y + lift), P(a1, d0 + 40, y + 58 + lift), P(a0, d0 + 40, y + 58 + lift)};
+            TexInfo t; t.kind = TEX_CROWD; t.o = P(-hl + 10, d0 + 40, y + lift); t.u = {ax, 0, az}; t.v = {0, 1, 0};
+            t.r = double(r * 131 + sd % 997);
+            Vec3 nr = normal(q, 4);
+            if (nr.x * (c.pos.x - q[0].x) + nr.y * (c.pos.y - q[0].y) + nr.z * (c.pos.z - q[0].z) > 0) r3d_.polyTex(q, 4, 0xff8a7c74u, t);
+          }
+        } else if (dist < 26000) {   // rangée de spectateurs
           Vec3 q[4] = {P(-hl + 10, d0 + 40, y), P(hl - 10, d0 + 40, y), P(hl - 10, d0 + 40, y + 58), P(-hl + 10, d0 + 40, y + 58)};
           TexInfo t; t.kind = TEX_CROWD; t.o = P(-hl + 10, d0 + 40, y); t.u = {ax, 0, az}; t.v = {0, 1, 0};
           t.r = double(r * 131 + sd % 997);
@@ -814,6 +827,58 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
         const double a = -hl + 20 + i * (L - 40) / 3;
         Vec3 pp = P(a, -40, 0);
         box(pp.x, pp.z, ax, az, 8, 8, gy, yF - 14, 0xff8e8e8eu);
+      }
+      if (params.ultra && dist < 30000) {
+        static const uint32_t FLAG[5] = {0xff2456b8u, 0xfff2f2f2u, 0xffe0801cu, 0xff2f8a46u, 0xffd02a2au};
+        // drapeaux sur le toit : mât, toile en 5 bandes qui ondule au vent
+        for (int i = 0; i < 5; i++) {
+          const double a = -hl + 40 + i * (L - 80) / 4;
+          const Vec3 base0 = P(a, dB * 0.5, yRoof - 10);
+          box(base0.x, base0.z, ax, az, 4, 4, base0.y, base0.y + 230, 0xffd0d0d0u);
+          const uint32_t fc = FLAG[(i + sd) % 5];
+          Vec3 prevT = P(a, dB * 0.5, yRoof + 220), prevB = P(a, dB * 0.5, yRoof + 150);
+          for (int k = 1; k <= 5; k++) {
+            const double w = std::sin(T * 5.5 + k * 0.9 + i * 1.7 + sd % 11) * k * 7;
+            const Vec3 nt = P(a + k * 26, dB * 0.5 + w, yRoof + 220 - k * 2), nb = P(a + k * 26, dB * 0.5 + w, yRoof + 150 - k * 2);
+            Vec3 q[4] = {prevB, nb, nt, prevT};
+            r3d_.poly(q, 4, shadeARGB(fc, 0.86 + 0.14 * std::sin(T * 5.5 + k * 0.9 + i * 1.7 + sd % 11)));
+            prevT = nt; prevB = nb;
+          }
+        }
+        // mâts d'éclairage aux deux bouts, derrière la tribune : rampe de projecteurs qui scintille
+        for (int sg = -1; sg <= 1; sg += 2) {
+          const Vec3 pb = P(sg * (hl + 70), dB + 60, gy);
+          const double top = yRoof + 520;
+          box(pb.x, pb.z, ax, az, 10, 10, gy, top, 0xff9a9ea4u);
+          Vec3 fr[4] = {P(sg * (hl + 70) - 70, dB + 40, top - 20), P(sg * (hl + 70) + 70, dB + 40, top - 20),
+                        P(sg * (hl + 70) + 70, dB + 40, top + 70), P(sg * (hl + 70) - 70, dB + 40, top + 70)};
+          face(fr, 4, 0xff3a3e44u);
+          for (int lx = 0; lx < 4; lx++)
+            for (int ly = 0; ly < 2; ly++) {
+              const double u0 = sg * (hl + 70) - 62 + lx * 33, v0 = top - 12 + ly * 41;
+              const double fl = 0.9 + 0.1 * std::sin(T * 13 + lx * 2.1 + ly * 3.3 + sg);
+              Vec3 lq[4] = {P(u0, dB + 38, v0), P(u0 + 27, dB + 38, v0), P(u0 + 27, dB + 38, v0 + 34), P(u0, dB + 38, v0 + 34)};
+              face(lq, 4, shadeARGB(0xfffff4d0u, fl));
+            }
+        }
+        // écran géant (une tribune sur deux) : au bout, sur deux pieds, motif lumineux qui défile
+        if (sd % 2 == 0 && dist < 24000) {
+          const double a0 = hl + 160, sw = 360, s0 = gy + 160, sh = 200;
+          for (int e = 0; e <= 1; e++) { Vec3 lp = P(a0 + 30 + e * (sw - 60), 30, 0); box(lp.x, lp.z, ax, az, 9, 9, gy, s0, 0xff6a6e74u); }
+          { Vec3 q[4] = {P(a0 - 12, 20, s0 - 12), P(a0 + sw + 12, 20, s0 - 12), P(a0 + sw + 12, 20, s0 + sh + 12), P(a0 - 12, 20, s0 + sh + 12)}; face(q, 4, 0xff1c1e22u); }
+          static const uint32_t LED[6] = {0xff2456b8u, 0xff35a0e8u, 0xfff2f2f2u, 0xffe0801cu, 0xffd02a2au, 0xff2f8a46u};
+          const int NB = 8;
+          const double sc = std::fmod(T * 0.8, 1.0);
+          for (int b = 0; b < NB; b++) {   // bandes en biais qui glissent
+            const double u0 = a0 + sw * (b + sc - 1) / (NB - 1), u1 = u0 + sw / (NB - 1);
+            const double c0 = std::clamp(u0, a0, a0 + sw), c1 = std::clamp(u1, a0, a0 + sw);
+            if (c1 - c0 < 1) continue;
+            Vec3 q[4] = {P(c0, 17, s0), P(c1, 17, s0), P(c1, 17, s0 + sh), P(c0, 17, s0 + sh)};
+            face(q, 4, LED[(b + int(T * 0.8)) % 6]);
+          }
+          // bandeau clignotant en bas de l'écran
+          if (std::fmod(T, 1.0) < 0.6) { Vec3 q[4] = {P(a0 + 20, 15, s0 + 14), P(a0 + sw - 20, 15, s0 + 14), P(a0 + sw - 20, 15, s0 + 44), P(a0 + 20, 15, s0 + 44)}; face(q, 4, 0xfff6f6f6u); }
+        }
       }
     }
   }
@@ -860,7 +925,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   if (P.ultra) {
     ground = 0xff5b8c3au;
     hill = toward(0xff4c7a50u, FOG, 0.42); hillFar = toward(0xff5f8a78u, FOG, 0.62);
-    road = 0xff5e6166u; road2 = 0xff585b60u;
+    road = 0xff74777cu; road2 = 0xff6e7176u;
   }
   r3d_.begin(W, H, c, sky);
   r3d_.setSky(P.sky, sky, frame_ / 50.0);
@@ -908,10 +973,15 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
     }
     Vec3 aL{A.lx, A.ly * HSCALE, A.lz}, aR{A.rx, A.ry * HSCALE, A.rz}, bL{B.lx, B.ly * HSCALE, B.lz}, bR{B.rx, B.ry * HSCALE, B.rz};
     // flancs jusqu'au sol, rouges et blancs en alternance par pièce
-    uint32_t wc = (A.piece & 1) ? wall2 : wall;
+    const uint32_t wcBase = (A.piece & 1) ? wall2 : wall;
     auto wallQuad = [&](const Vec3 &p0, const Vec3 &p1) {
+      uint32_t wc = wcBase;
       if (p0.y <= gy + 0.5 && p1.y <= gy + 0.5) return;
       Vec3 q[4] = {p0, p1, {p1.x, gy, p1.z}, {p0.x, gy, p0.z}};
+      if (P.ultra) {   // flanc éclairé selon son orientation par rapport au soleil
+        const double wx = p1.z - p0.z, wz = -(p1.x - p0.x), wl = std::hypot(wx, wz);
+        if (wl > 1e-6) wc = shadeARGB(wc, 0.72 + 0.32 * std::fabs((wx * 0.42 + wz * 0.42) / (wl * 0.594)));
+      }
       if (P.highDetail) { TexInfo tw; tw.kind = TEX_WALL; r3d_.polyTex(q, 4, wc, tw); }
       else r3d_.poly(q, 4, wc);
     };
@@ -933,18 +1003,30 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
     Vec3 aL1 = lerp(aL, aR, lwS), aR1 = lerp(aR, aL, lwS), bL1 = lerp(bL, bR, lwS), bR1 = lerp(bR, bL, lwS);
     Vec3 mid[4] = {aL1, aR1, bR1, bL1};
     // en triangles : sur un virage relevé, les 4 coins d'une section ne sont pas coplanaires
-    auto quad = [&](const Vec3 *q, uint32_t col) {
+    // Ultra : chaque triangle éclairé par le soleil selon sa pente (virages relevés, bosses en relief)
+    auto sunlit = [&](const Vec3 *t, uint32_t col) {
+      if (!P.ultra) return col;
+      const Vec3 u{t[1].x - t[0].x, t[1].y - t[0].y, t[1].z - t[0].z}, v{t[2].x - t[0].x, t[2].y - t[0].y, t[2].z - t[0].z};
+      Vec3 nn{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+      const double l = std::sqrt(nn.x * nn.x + nn.y * nn.y + nn.z * nn.z);
+      if (l < 1e-9) return col;
+      if (nn.y < 0) { nn.x = -nn.x; nn.y = -nn.y; nn.z = -nn.z; }
+      const double d = (nn.x * 0.42 + nn.y * 0.8 + nn.z * 0.42) / (l * 1.0);
+      return shadeARGB(col, 0.62 + 0.45 * std::max(0.0, d));
+    };
+    auto quad = [&](const Vec3 *q, uint32_t col0) {
       Vec3 t1[3] = {q[0], q[1], q[2]}, t2[3] = {q[0], q[2], q[3]};
+      const uint32_t col = sunlit(t1, col0), colB = sunlit(t2, col0);
       if (P.highDetail) {
         // repère de la route : u = travers (bord gauche -> droit), pour les traces de pneus
         TexInfo tr; tr.kind = TEX_ROAD;
         double wl = std::sqrt((aR.x - aL.x) * (aR.x - aL.x) + (aR.y - aL.y) * (aR.y - aL.y) + (aR.z - aL.z) * (aR.z - aL.z));
         if (wl > 1e-6) { tr.o = aL; tr.u = {(aR.x - aL.x) / wl, (aR.y - aL.y) / wl, (aR.z - aL.z) / wl}; tr.s0 = 0; tr.s1 = wl; }
         r3d_.polyTex(t1, 3, col, tr);
-        r3d_.polyTex(t2, 3, col, tr);
+        r3d_.polyTex(t2, 3, colB, tr);
       } else {
         r3d_.poly(t1, 3, col);
-        r3d_.poly(t2, 3, col);
+        r3d_.poly(t2, 3, colB);
       }
     };
     quad(mid, rc);
@@ -961,7 +1043,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       r3d_.poly(sq, 4, pal(15));
     }
   }
-  if (P.ultra) drawCornerBoards(c, tr, HSCALE, gy);
+  if (P.ultra) { drawCornerBoards(c, tr, HSCALE, gy); drawBalloon(c, tr, gy, 0); drawBalloon(c, tr, gy, 1); }
   if (opp && opp->valid) {
     if (P.shadows) addShadow(*opp, HSCALE, track);
     addCar(*opp, HSCALE, m);
@@ -1015,6 +1097,49 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   if (P.particles) drawParticles(c);
   r3d_.setAntialias(P.antialias && W > 400);
   r3d_.finish(out);
+}
+
+// Ultra : montgolfière qui tourne lentement autour du circuit, en se balançant
+void HdView::drawBalloon(const Camera &c, const Track &tr, double gy, int which) {
+  if (tr.secs.empty()) return;
+  double x0 = 1e18, x1 = -1e18, z0 = 1e18, z1 = -1e18;
+  for (auto &s : tr.secs) { x0 = std::min(x0, double(s.lx)); x1 = std::max(x1, double(s.lx)); z0 = std::min(z0, double(s.lz)); z1 = std::max(z1, double(s.lz)); }
+  const double T = frame_ / 50.0, cxw = (x0 + x1) / 2, czw = (z0 + z1) / 2, rad = std::max(x1 - x0, z1 - z0) * 0.4 + 1800;
+  const double a = T * 0.012 + which * PI;
+  double bx = cxw + std::cos(a) * rad, bz = czw + std::sin(a) * rad, by = gy + 1100 + 260 * which + 120 * std::sin(T * 0.4 + which);
+  const double R = 520, sway = 0.05 * std::sin(T * 0.7);
+  static const uint32_t GORES[2][2] = {{0xffe8641cu, 0xfff4f0e4u}, {0xff2456b8u, 0xfff2d21cu}};
+  const uint32_t *GORE = GORES[which & 1];
+  const int N = 12;
+  // enveloppe : anneaux (hauteur relative, rayon relatif) du bas vers le haut
+  const double RING[6][2] = {{-1.05, 0.18}, {-0.6, 0.62}, {-0.1, 0.95}, {0.35, 1.0}, {0.75, 0.8}, {1.0, 0.0}};
+  auto pt = [&](int r, int i) {
+    const double ang = i * 2 * PI / N, rr = RING[r][1] * R, h = RING[r][0] * R;
+    return Vec3{bx + std::cos(ang) * rr + h * sway, by + h, bz + std::sin(ang) * rr};
+  };
+  for (int r = 0; r < 5; r++)
+    for (int i = 0; i < N; i++) {
+      Vec3 q[4] = {pt(r, i), pt(r, i + 1), pt(r + 1, i + 1), pt(r + 1, i)};
+      const Vec3 m{(q[0].x + q[2].x) / 2 - bx, (q[0].y + q[2].y) / 2 - by, (q[0].z + q[2].z) / 2 - bz};   // normale ≈ du centre vers la face
+      if (m.x * (c.pos.x - q[0].x) + m.y * (c.pos.y - q[0].y) + m.z * (c.pos.z - q[0].z) <= 0) continue;
+      const double lit = 0.75 + 0.3 * std::max(0.0, (m.x * 0.5 + m.y * 0.7 + m.z * 0.5) / (std::sqrt(m.x * m.x + m.y * m.y + m.z * m.z) + 1e-9));
+      r3d_.poly(q, 4, shadeARGB(GORE[i & 1], lit));
+    }
+  // nacelle et cordes
+  const double yb = by - 1.05 * R - 260, kx = bx - 1.3 * R * sway;
+  { const double s = 70;
+    Vec3 f[4][4] = {{{kx - s, yb, bz - s}, {kx + s, yb, bz - s}, {kx + s, yb + 90, bz - s}, {kx - s, yb + 90, bz - s}},
+                    {{kx + s, yb, bz + s}, {kx - s, yb, bz + s}, {kx - s, yb + 90, bz + s}, {kx + s, yb + 90, bz + s}},
+                    {{kx - s, yb, bz + s}, {kx - s, yb, bz - s}, {kx - s, yb + 90, bz - s}, {kx - s, yb + 90, bz + s}},
+                    {{kx + s, yb, bz - s}, {kx + s, yb, bz + s}, {kx + s, yb + 90, bz + s}, {kx + s, yb + 90, bz - s}}};
+    for (auto &q : f) r3d_.poly(q, 4, 0xff7a5430u); }
+  for (int i = 0; i < 4; i++) {
+    const double ang = i * PI / 2 + PI / 4;
+    const Vec3 top = {bx + std::cos(ang) * 0.18 * R - 1.05 * R * sway, by - 1.05 * R, bz + std::sin(ang) * 0.18 * R};
+    const Vec3 bot = {kx + std::cos(ang) * 95, yb + 90, bz + std::sin(ang) * 95};
+    Vec3 q[4] = {bot, {bot.x + 6, bot.y, bot.z}, {top.x + 6, top.y, top.z}, top};
+    r3d_.poly(q, 4, 0xff3a3028u);
+  }
 }
 
 // Ultra : panneaux de virage (fond bleu, flèche blanche vers le sens du virage) à l'extérieur de
