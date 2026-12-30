@@ -937,6 +937,25 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   if (P.highDetail) { TexInfo tg; tg.kind = TEX_GROUND; r3d_.polyFarTex(g, 4, ground, 1e-12f, tg, gy); }
   else r3d_.polyFar(g, 4, ground, 1e-12f);
   const double dist = 1e6;
+  if (P.ultra) {   // Ultra : chaîne de montagnes bleutée derrière les collines, sommets enneigés
+    const int NM = 96;
+    auto mh = [](int i) {
+      const double a = i * 2 * PI / 96;
+      double h = 0.05 + 0.03 * std::sin(a * 3 + 0.7) + 0.022 * std::sin(a * 7 + 2.1) + 0.012 * std::sin(a * 17 + 0.3);
+      return std::max(0.012, h);
+    };
+    const uint32_t rock = toward(0xff56667eu, FOG, 0.38), snow = toward(0xfff4f6fau, FOG, 0.15);
+    for (int i = 0; i < NM; i++) {
+      const double a0 = i * 2 * PI / NM, a1 = (i + 1) * 2 * PI / NM, h0 = mh(i), h1 = mh(i + 1), dm = dist * 1.1;
+      auto V = [&](double a, double h) { return Vec3{c.pos.x + std::sin(a) * dm, gy + h * dm, c.pos.z + std::cos(a) * dm}; };
+      const double SN = 0.078;   // limite des neiges
+      const double lit = 1 + 5 * (h0 - h1) * std::cos(a0 - 0.8);   // versant au soleil plus clair
+      if (std::max(h0, h1) <= SN) { Vec3 q[4] = {V(a0, 0), V(a1, 0), V(a1, h1), V(a0, h0)}; r3d_.polyFar(q, 4, shadeARGB(rock, lit), 1.5e-12f); continue; }
+      const double s0 = std::min(h0, SN), s1 = std::min(h1, SN);
+      { Vec3 q[4] = {V(a0, 0), V(a1, 0), V(a1, s1), V(a0, s0)}; r3d_.polyFar(q, 4, shadeARGB(rock, lit), 1.5e-12f); }
+      { Vec3 q[4] = {V(a0, s0), V(a1, s1), V(a1, h1), V(a0, h0)}; r3d_.polyFar(q, 4, shadeARGB(snow, std::min(1.05, lit)), 1.5e-12f); }
+    }
+  }
   for (int l = 1; l >= 0; l--) {
     for (int i = 0; i < 64; i++) {
       double a0 = i / 64.0 * 2 * PI, a1 = (i + 1) / 64.0 * 2 * PI, k = l ? 1.25 : 1;
@@ -944,7 +963,9 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
                    {c.pos.x + std::sin(a1) * dist, gy, c.pos.z + std::cos(a1) * dist},
                    {c.pos.x + std::sin(a1) * dist, gy + HILLS.h[l][i + 1] * dist * k, c.pos.z + std::cos(a1) * dist},
                    {c.pos.x + std::sin(a0) * dist, gy + HILLS.h[l][i] * dist * k, c.pos.z + std::cos(a0) * dist}};
-      r3d_.polyFar(q, 4, l ? hillFar : hill, l ? 2e-12f : 3e-12f);
+      uint32_t hc = l ? hillFar : hill;
+      if (P.ultra) hc = shadeARGB(hc, 1 + 4 * (HILLS.h[l][i] - HILLS.h[l][i + 1]) * std::cos(a0 - 0.8));   // relief éclairé
+      r3d_.polyFar(q, 4, hc, l ? 2e-12f : 3e-12f);
     }
   }
 
@@ -1041,6 +1062,29 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       for (Vec3 *v : {&s0, &s1, &s2, &s3}) v->y += 2.5;   // juste au-dessus du revêtement (sans scintillement)
       Vec3 sq[4] = {s0, s1, s2, s3};
       r3d_.poly(sq, 4, pal(15));
+    }
+    if (P.ultra) {
+      // joint entre deux pièces de la piste : fin trait sombre en travers
+      if (A.piece != B.piece && i != startSec) {
+        double fx = (bL.x + bR.x - aL.x - aR.x) / 2, fz = (bL.z + bR.z - aL.z - aR.z) / 2, fl = std::hypot(fx, fz);
+        double k = std::min(1.0, 7.0 / std::max(1.0, fl));
+        Vec3 j0 = lerp(bL, aL, k), j1 = lerp(bR, aR, k), j2 = bR, j3 = bL;
+        for (Vec3 *v : {&j0, &j1, &j2, &j3}) v->y += 1.5;
+        Vec3 jq[4] = {j0, j1, j2, j3};
+        r3d_.polyAlpha(jq, 4, 0xff202224u, 0.45f);
+      }
+      // traces de gomme dans les virages, côté intérieur (là où passent les voitures)
+      if (lwS > lw) {
+        const Section &Cn = tr.secs[(i + 2) % n];
+        double d1x = (B.lx + B.rx - A.lx - A.rx), d1z = (B.lz + B.rz - A.lz - A.rz);
+        double d2x = (Cn.lx + Cn.rx - B.lx - B.rx), d2z = (Cn.lz + Cn.rz - B.lz - B.rz);
+        const bool rightTurn = d1x * d2z - d1z * d2x < 0;   // intérieur : à droite
+        const double u0 = rightTurn ? 0.62 : 0.16, u1 = rightTurn ? 0.84 : 0.38;
+        Vec3 g0 = lerp(aL, aR, u0), g1 = lerp(aL, aR, u1), g2 = lerp(bL, bR, u1), g3 = lerp(bL, bR, u0);
+        for (Vec3 *v : {&g0, &g1, &g2, &g3}) v->y += 1.2;
+        Vec3 gq[4] = {g0, g1, g2, g3};
+        r3d_.polyAlpha(gq, 4, 0xff18191au, 0.2f);
+      }
     }
   }
   if (P.ultra) { drawCornerBoards(c, tr, HSCALE, gy); drawBalloon(c, tr, gy, 0); drawBalloon(c, tr, gy, 1); }
