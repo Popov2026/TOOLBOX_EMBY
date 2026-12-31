@@ -76,7 +76,8 @@ class Renderer3D {
   // (position, portée) qui éclairent la nuit, polygones lumineux (non assombris la nuit)
   void setSunElevation(double deg) { sunElev_ = deg; }
   void addLight(const Vec3 &p, double range) { if (lights_.size() < 64) lights_.push_back({p, range}); }
-  void setEmissive(bool on) { emissive_ = on; }   // carte graphique seulement : halo lumineux, flou de mouvement, étalonnage   // carte graphique seulement : ombres portées du soleil
+  void setEmissive(bool on) { emissive_ = on; }
+  void setRain(double k) { rain_ = k; }   // pluie (0 : sec, 1 : averse) : piste mouillée et reflets   // carte graphique seulement : halo lumineux, flou de mouvement, étalonnage   // carte graphique seulement : ombres portées du soleil
   void finish(uint32_t *out);   // rastérisation (multi-cœurs) dans out (W×H ARGB)
   int threads() const { return threads_; }
   static void warmTextures();   // précalcule les textures (sinon au premier rendu détaillé)
@@ -103,7 +104,7 @@ class Renderer3D {
   bool sky_ = false; uint32_t skyBase_ = 0; double skyT_ = 0;
   bool fog_ = false; uint32_t fogC_ = 0; double fogD_ = 1, fogMax_ = 0;
   bool sunShadows_ = false, post_ = false, emissive_ = false;
-  double sunElev_ = 45;
+  double sunElev_ = 45, rain_ = 0;
   struct Light { Vec3 p; double range; };
   std::vector<Light> lights_;
   uint32_t fogged(uint32_t c, double dist) const;

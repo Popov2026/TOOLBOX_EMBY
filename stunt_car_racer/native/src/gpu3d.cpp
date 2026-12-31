@@ -65,6 +65,7 @@ GLF(void, glFramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint))
 GLF(GLenum, glCheckFramebufferStatus, (GLenum))
 GLF(void, glActiveTexture, (GLenum))
 GLF(void, glDrawBuffers, (GLsizei, const GLenum *))
+GLF(void, glBlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum))
 #undef GLF
 
 bool loadGl() {
@@ -78,7 +79,7 @@ bool loadGl() {
   L(glGetUniformLocation) L(glUniform1i) L(glUniform1f) L(glUniform2f) L(glUniform3f) L(glUniform4f) L(glUniform4fv) L(glUniformMatrix3fv)
   L(glGenVertexArrays) L(glBindVertexArray) L(glGenBuffers) L(glBindBuffer) L(glBufferData) L(glVertexAttribPointer)
   L(glEnableVertexAttribArray) L(glGenFramebuffers) L(glBindFramebuffer) L(glFramebufferTexture2D) L(glGenRenderbuffers)
-  L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture) L(glDrawBuffers)
+  L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture) L(glDrawBuffers) L(glBlendFuncSeparate)
 #undef L
   return ok;
 #endif
@@ -126,6 +127,7 @@ uniform int uNLights;       // lampes allumées la nuit (projecteurs, écrans)
 uniform vec4 uLights[32];   // position (monde), portée
 uniform float uLightK;
 uniform vec3 uFwd;          // phares : direction du regard (monde)
+uniform float uRain;        // pluie : route mouillée (assombrie, flaques), reflets calculés après coup
 uniform int uShadowOn;      // ombres du soleil (carte des profondeurs vue du soleil)
 uniform sampler2D uShadow;
 uniform mat3 uLight;        // monde -> repère du soleil (droite, haut, direction)
@@ -328,6 +330,16 @@ void main() {
     float foot = dist / uFocal / max(0.08, cosI);
     c = shade(kind, c, uCamPos + vRel, foot);
   }
+  float wet = 0.0;   // part du reflet (couche alpha de l'image, lue par la passe finale)
+  if (uRain > 0.0 && uTrans < 0.5) {
+    vec3 w = uCamPos + vRel;
+    if (kind == 1) {
+      float pd = vnoise(w.x / 420.0, w.z / 420.0, 7u) * 0.65 + vnoise(w.x / 110.0, w.z / 110.0, 11u) * 0.35;
+      wet = uRain * (0.42 + 0.5 * smoothstep(0.12, 0.34, pd));   // flaques
+      c *= 1.0 - 0.42 * wet;
+    } else if (kind == 0) { wet = uRain * 0.08; c *= 1.0 - 0.18 * uRain; }
+    else c *= 1.0 - 0.12 * uRain;
+  }
   if (uShadowOn != 0 && uTrans < 0.5) c *= 1.0 - uShadowK * sunShadow(uCamPos + vRel);
   if (vColor.a < 1.5) {   // pas les surfaces lumineuses (projecteurs, écrans)
     vec3 light = uAmb;
@@ -349,7 +361,7 @@ void main() {
   }
   if (uFogMax > 0.0 && (vMisc.x < 0.0 || kind >= 0))   // pas le décor à profondeur fixée sans texture (collines)
     c = mix(c, uFog.rgb, uFogMax * (1.0 - exp(-length(vRel) / uFog.w)));
-  oColor = vec4(c, vMisc.y);
+  oColor = vec4(c, uTrans > 0.5 ? vMisc.y : 1.0 - wet);
 }
 )";
 
@@ -372,6 +384,7 @@ uniform sampler2D uCloud;
 uniform vec3 uSunDir;   // vers le soleil
 uniform float uDay;     // 1 : jour, 0 : nuit
 uniform float uDusk;    // lever / coucher du soleil
+uniform float uRain;    // ciel couvert
 out vec4 oColor;
 float mipc(float u, float v, float foot) {
   float l = foot > 1.0 ? min(ceil(log2(foot)), 8.0) : 0.0;
@@ -382,6 +395,7 @@ void main() {
   vec3 zn = uBase * vec3(0.62, 0.72, 0.92);
   hz = mix(vec3(16.0, 22.0, 42.0), hz, uDay); zn = mix(vec3(3.0, 5.0, 14.0), zn, uDay);   // nuit
   hz = mix(hz, vec3(255.0, 146.0, 74.0), uDusk * 0.8); zn = mix(zn, vec3(70.0, 74.0, 140.0), uDusk * 0.45);   // crépuscule
+  hz = mix(hz, vec3(150.0, 156.0, 166.0) * (0.12 + 0.88 * uDay), uRain * 0.85); zn = mix(zn, vec3(92.0, 98.0, 110.0) * (0.12 + 0.88 * uDay), uRain * 0.85);
   vec3 sun = uSunDir;
   float dxc = gl_FragCoord.x - uProj.z, dy = -(gl_FragCoord.y - uProj.w) / uProj.y;
   vec3 ray = uMt * vec3(dxc / uProj.x, dy, 1.0);
@@ -390,7 +404,7 @@ void main() {
   float t = sqrt(clamp(e, 0.0, 1.0));
   vec3 c = hz + (zn - hz) * t;
   float sd = dot(ray, sun) * il;
-  if (uDay < 0.98) {   // étoiles et lune la nuit
+  if (uDay < 0.98 && uRain < 0.5) {   // étoiles et lune la nuit
     vec3 rd = ray * il;
     if (rd.y > 0.0) {
       vec3 cell = floor(rd * 420.0);
@@ -401,7 +415,7 @@ void main() {
     if (md > 0.9993) c = mix(c, vec3(236.0, 238.0, 226.0), 1.0 - uDay);
     else if (md > 0.995) c += vec3(60.0, 64.0, 80.0) * (md - 0.995) / 0.0043 * (1.0 - uDay);
   }
-  if (sd > 0.9 && sun.y > -0.12) {
+  if (sd > 0.9 && sun.y > -0.12 && uRain < 0.5) {
     float h = (sd - 0.9) * 10.0;
     float glow = min(1.0, h * h * h * h * 0.35 + (sd > 0.9994 ? 1.0 : sd > 0.999 ? (sd - 0.999) * 2500.0 : 0.0));
     c += (vec3(255.0, 246.0, 222.0) - c) * glow;
@@ -411,13 +425,14 @@ void main() {
     float px = uCamPos.x + ray.x * tt, pz = uCamPos.z + ray.z * tt;
     float foot = 8.0 * tt * il / uProj.x / 260.0 / max(0.05, e);
     float nv = mipc(px / 260.0 + uT * 2.2, pz / 260.0 + uT * 0.9, foot);
-    float k = clamp((nv + 0.02) / 0.22, 0.0, 1.0);
+    float k = clamp((nv + 0.02 + uRain * 0.3) / 0.22, 0.0, 1.0);   // couvert sous la pluie
     k = k * k * (3.0 - 2.0 * k) * clamp((e - 0.015) / 0.12, 0.0, 1.0);
     if (k > 0.0) {
       float dense = clamp(nv * 2.2, 0.0, 1.0), lit = max(0.0, sd);
       vec3 cl = vec3(248.0 - 52.0 * dense + 7.0 * lit, 249.0 - 48.0 * dense + 4.0 * lit, 252.0 - 38.0 * dense);
       cl = mix(cl * vec3(0.10, 0.11, 0.16), cl, uDay);                    // nuages sombres la nuit
       cl = mix(cl, vec3(255.0, 170.0, 120.0) * (0.55 + 0.45 * lit), uDusk * 0.6);   // dorés au crépuscule
+      cl = mix(cl, vec3(118.0, 124.0, 136.0) * (0.55 + 0.45 * dense) * (0.12 + 0.88 * uDay), uRain * 0.8);
       c += (cl - c) * k * 0.92;
     }
   }
@@ -502,11 +517,74 @@ uniform mat3 uPrevM;     // monde -> caméra, image précédente
 uniform vec3 uPrevPos;
 uniform float uMotion;   // 0 : pas de flou de mouvement
 uniform float uBloomK;
+uniform float uRain;     // pluie : reflets sur la piste mouillée, traînées de pluie
+uniform float uT;
+uniform vec3 uFogC;      // couleur de la brume (reflet de secours)
 in vec2 vUv;
 out vec4 oColor;
+float zAt(vec2 s) {
+  float d = texelFetch(uDepth, ivec2(s), 0).r;
+  return d >= 0.9999 ? 1e7 : exp2(48.0 * d);
+}
+vec3 camAt(vec2 s, float z) { return vec3((s.x - uProj.z) * z / uProj.x, (uProj.w - s.y) * z / uProj.y, z); }
+vec2 proj(vec3 p) { return vec2(uProj.z + uProj.x * p.x / p.z, uProj.w - uProj.y * p.y / p.z); }
+// reflet par lancer de rayon dans l'image (profondeur + couleur) : ce qui est vu dans la flaque
+vec3 reflection(vec2 s, out float found) {
+  found = 0.0;
+  float z = zAt(s);
+  vec3 p = camAt(s, z);
+  vec3 up = transpose(uMt) * vec3(0.0, 1.0, 0.0);        // haut du monde, repère caméra
+  vec3 px = camAt(s + vec2(1.0, 0.0), zAt(s + vec2(1.0, 0.0))) - p, py = camAt(s + vec2(0.0, 1.0), zAt(s + vec2(0.0, 1.0))) - p;
+  vec3 n = normalize(cross(py, px));
+  if (dot(n, up) < 0.0) n = -n;
+  if (dot(n, up) < 0.75) n = up;                           // bord ou relief : plan horizontal
+  vec3 v = normalize(p), r = reflect(v, n);
+  float t = max(20.0, z * 0.02);
+  vec3 prev = p;
+  for (int i = 0; i < 40; i++) {
+    vec3 q = p + r * t;
+    if (q.z < 30.0) break;
+    vec2 sq = proj(q);
+    if (sq.x < 0.0 || sq.y < 0.0 || sq.x >= uSize.x || sq.y >= uSize.y) break;
+    float zs = zAt(sq);
+    if (q.z > zs && q.z - zs < max(80.0, t * 0.35)) {      // le rayon passe derrière une surface : affinage
+      vec3 a = prev, b = q;
+      for (int k = 0; k < 5; k++) {
+        vec3 m = (a + b) * 0.5;
+        if (m.z > zAt(proj(m))) b = m; else a = m;
+      }
+      vec2 sh = proj(b);
+      vec2 e = min(sh, uSize - sh) / (uSize * 0.08);
+      found = clamp(min(e.x, e.y), 0.0, 1.0) * (1.0 - float(i) / 40.0);
+      return texture(uImg, sh / uSize).rgb;
+    }
+    prev = q;
+    t *= 1.16;
+  }
+  // rien touché : ciel dans la direction réfléchie s'il est à l'écran, sinon brume
+  vec3 far = r * 1e6;
+  if (far.z > 1.0) {
+    vec2 sf = proj(far);
+    if (sf.x >= 0.0 && sf.y >= 0.0 && sf.x < uSize.x && sf.y < uSize.y && zAt(sf) > 1e6) { found = 0.8; return texture(uImg, sf / uSize).rgb; }
+  }
+  found = 0.6;
+  return uFogC;
+}
+float hash1(float n) { return fract(sin(n) * 43758.5453); }
 void main() {
   vec2 s = gl_FragCoord.xy;
   vec3 c = texture(uImg, vUv).rgb;
+  if (uRain > 0.0) {
+    float wet = 1.0 - texture(uImg, vUv).a;
+    if (wet > 0.01) {
+      float found;
+      vec3 rc = reflection(s, found);
+      vec3 v = normalize(camAt(s, zAt(s)));
+      float cosv = abs(dot(v, transpose(uMt) * vec3(0.0, 1.0, 0.0)));
+      float fres = 0.2 + 0.8 * pow(1.0 - cosv, 3.0);
+      c = mix(c, rc, clamp(wet * fres * found * 1.6, 0.0, 0.92));
+    }
+  }
   if (uMotion > 0.0) {
     float d = texelFetch(uDepth, ivec2(s), 0).r;
     float z = d >= 0.9999 ? 1e6 : min(exp2(48.0 * d), 1e6);
@@ -524,6 +602,22 @@ void main() {
     }
   }
   c += texture(uBloom, vUv).rgb * uBloomK;
+  if (uRain > 0.0) {   // traînées de pluie : deux couches de gouttes qui tombent en biais
+    for (int l = 0; l < 2; l++) {
+      float sc = l == 0 ? 1.0 : 1.9;
+      float u = (s.x + (uSize.y - s.y) * 0.18) / (5.0 * sc);
+      float col = floor(u);
+      float h = hash1(col * 13.7 + float(l) * 71.3);
+      if (h > 0.7) {
+        float y = (uSize.y - s.y) / uSize.y;
+        float ph = fract(y * (1.2 / sc) - uT * (1.6 + h * 1.4) / sc + h * 9.0);
+        float len = 0.05 * sc;
+        float a = ph < len ? (ph / len) : 0.0;
+        a *= 1.0 - abs(fract(u) - 0.5) * 2.0;
+        c += vec3(0.75, 0.8, 0.88) * a * 0.10 * uRain;
+      }
+    }
+  }
   c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);                    // contraste doux
   float g = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(g), c, 1.10);                                      // couleurs un peu plus vives
@@ -818,7 +912,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   float amb[3];
   {
     const double dayC[3] = {1 + (1.0 - 1) * dusk, 1 + (0.78 - 1) * dusk, 1 + (0.6 - 1) * dusk}, nightC[3] = {0.22, 0.26, 0.40};
-    for (int k = 0; k < 3; k++) amb[k] = float(nightC[k] + (dayC[k] - nightC[k]) * day);
+    for (int k = 0; k < 3; k++) amb[k] = float((nightC[k] + (dayC[k] - nightC[k]) * day) * (1 - 0.28 * r.rain_ * day));
   }
   float mt[9];
   for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) mt[i * 3 + j] = float(r.M_[i][j]);   // M en lignes = M^T en colonnes
@@ -842,6 +936,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform3f(p_glGetUniformLocation(progSky_, "uSunDir"), float(sunD[0]), float(sunD[1]), float(sunD[2]));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uDay"), float(day));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uDusk"), float(dusk));
+    p_glUniform1f(p_glGetUniformLocation(progSky_, "uRain"), float(r.rain_));
     p_glActiveTexture(K_TEX0 + 4); glBindTexture(GL_TEXTURE_2D, tex_[4]);
     p_glBindVertexArray(vaoFull_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -886,9 +981,14 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   {   // brume : dorée au crépuscule, sombre la nuit
     double f[3] = {((r.fogC_ >> 16) & 255) / 255.0, ((r.fogC_ >> 8) & 255) / 255.0, (r.fogC_ & 255) / 255.0};
     const double du[3] = {0.98, 0.66, 0.48}, ni[3] = {0.05, 0.06, 0.11};
-    for (int k = 0; k < 3; k++) { f[k] += (du[k] - f[k]) * dusk * 0.55; f[k] = ni[k] + (f[k] - ni[k]) * day; }
-    p_glUniform4f(p_glGetUniformLocation(progPoly_, "uFog"), float(f[0]), float(f[1]), float(f[2]), float(r.fogD_));
+    const double gr[3] = {0.55, 0.58, 0.63};   // pluie : brume grise et plus dense
+    for (int k = 0; k < 3; k++) {
+      f[k] += (du[k] - f[k]) * dusk * 0.55 * (1 - r.rain_); f[k] += (gr[k] - f[k]) * r.rain_ * 0.85;
+      f[k] = ni[k] + (f[k] - ni[k]) * day; fogRGB_[k] = float(f[k]);
+    }
+    p_glUniform4f(p_glGetUniformLocation(progPoly_, "uFog"), float(f[0]), float(f[1]), float(f[2]), float(r.fogD_ * (1 - 0.45 * r.rain_)));
   }
+  p_glUniform1f(p_glGetUniformLocation(progPoly_, "uRain"), float(r.rain_));
   p_glUniform3f(p_glGetUniformLocation(progPoly_, "uAmb"), amb[0], amb[1], amb[2]);
   {   // lampes : les 32 plus proches de la caméra
     std::vector<std::pair<double, size_t>> closest;
@@ -908,7 +1008,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(progPoly_, "uLightK"), float(1 - day));
     p_glUniform3f(p_glGetUniformLocation(progPoly_, "uFwd"), float(r.M_[2][0]), float(r.M_[2][1]), float(r.M_[2][2]));
   }
-  const float shadowK = float(0.45 * smooth(2, 14, elevD));
+  const float shadowK = float(0.45 * smooth(2, 14, elevD) * (1 - 0.8 * r.rain_));
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uShadowK"), shadowK);
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uFogMax"), r.fog_ ? float(r.fogMax_) : 0.f);
   for (int t = 0; t < 4; t++) { p_glActiveTexture(K_TEX0 + GLenum(t)); glBindTexture(GL_TEXTURE_2D, tex_[t]); }
@@ -971,7 +1071,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   if (!r.trans_.empty()) {
     glDepthMask(GL_FALSE);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    p_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);   // la couche alpha garde la part de reflet
     p_glUniform1f(uTrans, 1.f);
     glDepthFunc(GL_LEQUAL);
     fill(r.trans_);
@@ -1016,6 +1116,9 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform3f(p_glGetUniformLocation(progPost_, "uPrevPos"), motion ? prevPos_[0] : pos[0], motion ? prevPos_[1] : pos[1], motion ? prevPos_[2] : pos[2]);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uMotion"), motion ? 1.f : 0.f);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uBloomK"), 0.4f);
+    p_glUniform1f(p_glGetUniformLocation(progPost_, "uRain"), float(r.rain_));
+    p_glUniform1f(p_glGetUniformLocation(progPost_, "uT"), float(r.skyT_));
+    p_glUniform3f(p_glGetUniformLocation(progPost_, "uFogC"), fogRGB_[0], fogRGB_[1], fogRGB_[2]);
     p_glActiveTexture(K_TEX0 + 5); glBindTexture(GL_TEXTURE_2D, color_[0]);
     p_glActiveTexture(K_TEX0 + 7); glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
     p_glActiveTexture(K_TEX0 + 8); glBindTexture(GL_TEXTURE_2D, depth_);

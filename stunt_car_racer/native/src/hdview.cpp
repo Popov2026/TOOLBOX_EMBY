@@ -975,6 +975,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       else elev = 55 * std::cos(2 * PI * std::fmod(frame_ / 50.0 / 480.0, 1.0)) - 5;
     }
     r3d_.setSunElevation(elev);
+    r3d_.setRain(P.ultra && Renderer3D::gpu() && P.weather == 1 ? 1.0 : 0.0);
   }
 
   // sol et collines (au plus loin, dans l'ordre)

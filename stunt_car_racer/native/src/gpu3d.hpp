@@ -37,6 +37,7 @@ class Gpu3D : public GpuBackend {
   unsigned progBright_ = 0, progBlur_ = 0, progPost_ = 0, bloomFbo_[2] = {}, bloomTex_[2] = {};
   int BW_ = 0, BH_ = 0;
   float prevM_[9] = {}, prevPos_[3] = {};
+  float fogRGB_[3] = {0.7f, 0.75f, 0.8f};
   bool havePrev_ = false;
   int W_ = 0, H_ = 0;
   std::vector<float> vtx_;

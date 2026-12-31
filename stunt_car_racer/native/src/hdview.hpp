@@ -50,7 +50,8 @@ struct HdParams {
   int density = 1;                         // densité du décor, 1 à 4 (arbres, panneaux, tribunes, voitures garées)
   bool sky = true;                         // ciel dégradé avec soleil et nuages (sinon couleur unie d'origine)
   bool ultra = false;
-  int timeOfDay = 0;   // Ultra sur carte graphique : 0 cycle jour/nuit, 1 jour, 2 crépuscule, 3 nuit                      // graphismes Ultra : herbe, asphalte, bordures de virage, brume de distance
+  int timeOfDay = 0;
+  int weather = 0;     // Ultra sur carte graphique : 0 sec, 1 pluie   // Ultra sur carte graphique : 0 cycle jour/nuit, 1 jour, 2 crépuscule, 3 nuit                      // graphismes Ultra : herbe, asphalte, bordures de virage, brume de distance
 };
 
 class HdView {
