@@ -144,11 +144,14 @@ class HdView {
   int specStand_ = -1;                       // tribune du spectateur (indice dans le décor du circuit)
   double specYaw_ = 0, specPitch_ = 0, specZoom_ = 1, specT_ = 0, specH_ = 0;   // visée et hauteur lissées, temps passé à cette tribune
   uint32_t specFrame_ = 0;
+  struct Tuft { float x, z, ph, h; };
+  std::vector<Tuft> grass_; const Track *grassTrack_ = nullptr; size_t grassN_ = 0;   // herbe 3D (calculée à la première vue du circuit)
   std::map<int, std::vector<SceneObj>> scenery_;   // décor de chaque circuit (calculé à la première vue)
   void drawScenery(const Camera &c, int track, double hs);
   void drawCornerBoards(const Camera &c, const Track &tr, double hs, double gy);
   void drawBalloon(const Camera &c, const Track &tr, double gy, int which);
   void drawBirds(const Camera &c, double gy);
+  void drawGrass(const Camera &c, const Track &tr, double gy);   // Ultra, carte graphique : touffes d'herbe en 3D qui ondulent
   void drawCockpitHd(const Machine &m, uint32_t *out, int W, int H, double s, double ox);
   void drawCockpitFront(uint32_t *out, int W, int H);
   void drawCrack(uint32_t *out, int W, int H, double s);

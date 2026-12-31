@@ -1192,6 +1192,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
     }
   }
   if (P.ultra) { drawCornerBoards(c, tr, HSCALE, gy); drawBalloon(c, tr, gy, 0); drawBalloon(c, tr, gy, 1); drawBirds(c, gy); }
+  if (P.ultra && Renderer3D::gpu()) drawGrass(c, tr, gy);
   if (opp && opp->valid) {
     if (P.shadows && !(P.ultra && Renderer3D::gpu())) addShadow(*opp, HSCALE, track);   // Ultra sur carte graphique : vraie ombre
     addCar(*opp, HSCALE, m);
@@ -1263,6 +1264,60 @@ void HdView::drawBirds(const Camera &c, double gy) {
       Vec3 L[3] = {{bx, by, bz}, {bx + dz * wing, by + flap, bz - dx * wing}, {bx - dx * 25, by, bz - dz * 25}};
       Vec3 R[3] = {{bx, by, bz}, {bx - dx * 25, by, bz - dz * 25}, {bx - dz * wing, by + flap, bz + dx * wing}};
       r3d_.poly(L, 3, 0xff2a2c30u); r3d_.poly(R, 3, 0xff2a2c30u);
+    }
+  }
+}
+
+void HdView::drawGrass(const Camera &c, const Track &tr, double gy) {
+  const int n = int(tr.secs.size());
+  if (!n) return;
+  if (grassTrack_ != &tr || grassN_ != tr.secs.size()) {   // placement : grille irrégulière, jamais sur la route ni juste à côté
+    grassTrack_ = &tr; grassN_ = tr.secs.size(); grass_.clear();
+    double x0 = 1e18, x1 = -1e18, z0 = 1e18, z1 = -1e18;
+    std::vector<double> sg(size_t(n) * 5);   // segment du centre de la route : ax, az, bx, bz, demi-largeur
+    for (int i = 0; i < n; i++) {
+      const Section &A = tr.secs[i], &B = tr.secs[(i + 1) % n];
+      double *g = &sg[size_t(i) * 5];
+      g[0] = (A.lx + A.rx) / 2; g[1] = (A.lz + A.rz) / 2; g[2] = (B.lx + B.rx) / 2; g[3] = (B.lz + B.rz) / 2;
+      g[4] = 0.5 * std::max(std::hypot(A.lx - A.rx, A.lz - A.rz), std::hypot(B.lx - B.rx, B.lz - B.rz));
+      x0 = std::min(x0, g[0]); x1 = std::max(x1, g[0]); z0 = std::min(z0, g[1]); z1 = std::max(z1, g[1]);
+    }
+    x0 -= 3500; x1 += 3500; z0 -= 3500; z1 += 3500;
+    uint32_t sd = 4242u + uint32_t(n) * 77u;
+    auto rnd = [&] { sd = sd * 1664525u + 1013904223u; return float(sd >> 8) / 16777216.0f; };
+    const double step = 105;
+    for (double z = z0; z < z1; z += step)
+      for (double x = x0; x < x1; x += step) {
+        const double px = x + (rnd() - 0.5) * step, pz = z + (rnd() - 0.5) * step;
+        bool ok = true;
+        for (int i = 0; i < n && ok; i++) {
+          const double *g = &sg[size_t(i) * 5];
+          const double dx = g[2] - g[0], dz = g[3] - g[1], L2 = dx * dx + dz * dz;
+          const double t = L2 > 1e-9 ? std::clamp(((px - g[0]) * dx + (pz - g[1]) * dz) / L2, 0.0, 1.0) : 0.0;
+          const double ex = px - g[0] - dx * t, ez = pz - g[1] - dz * t;
+          if (ex * ex + ez * ez < (g[4] + 140) * (g[4] + 140)) ok = false;
+        }
+        if (ok) grass_.push_back({float(px), float(pz), rnd() * 6.2832f, 0.6f + rnd() * 0.8f});
+      }
+  }
+  const double T = frame_ / 50.0, fx = std::sin(c.yaw), fz = std::cos(c.yaw), R = 3600;
+  const double gust = 10 + 26 * std::min(1.0, wind_);   // la voiture rapide agite l'herbe
+  static const uint32_t COL[4] = {0xff3f8a2cu, 0xff4f9a34u, 0xff5ea83au, 0xff6f9e3cu};
+  for (const Tuft &t : grass_) {
+    const double dx = t.x - c.pos.x, dz = t.z - c.pos.z, d2 = dx * dx + dz * dz;
+    if (d2 > R * R) continue;
+    const double d = std::sqrt(d2);
+    if (dx * fx + dz * fz < -0.15 * d - 200) continue;   // derrière la caméra
+    const double k = 1.0 - std::max(0.0, (d - R * 0.7) / (R * 0.3));   // pousse en s'éloignant (pas de bord net)
+    const double h = 105 * t.h * k;
+    if (h < 4) continue;
+    const double sw = std::sin(T * 2.1 + t.ph + t.x * 0.0021 + t.z * 0.0013) * gust * t.h * k;
+    for (int b = 0; b < 5; b++) {
+      const double a = t.ph + b * 1.2566, ca = std::cos(a), sa = std::sin(a), w = 13 + 2 * b;
+      const double lean = sw + (b - 2) * 16 * k;
+      Vec3 q[3] = {{t.x - ca * w, gy, t.z - sa * w}, {t.x + ca * w, gy, t.z + sa * w},
+                   {t.x + sa * lean + fz * sw * 0.3, gy + h * (0.7 + 0.08 * b), t.z - ca * lean + fx * sw * 0.3}};
+      r3d_.poly(q, 3, COL[(int(t.ph * 3) + b) & 3]);
     }
   }
 }
