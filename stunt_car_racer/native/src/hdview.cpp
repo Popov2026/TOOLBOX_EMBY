@@ -285,7 +285,7 @@ void HdView::mixCrowd(int16_t *pcm, size_t n, int rate, double volume) {
   crowd_.mix(pcm, n, rate, volume, crowdSrc_, b.p.x, b.p.z, vx, vz);
 }
 
-bool HdView::raining() const { return params.ultra && params.weather == 1 && Renderer3D::gpu() && racing(); }
+bool HdView::raining() const { return params.ultra && params.weather >= 1 && Renderer3D::gpu() && racing(); }
 
 void HdView::mixRain(int16_t *pcm, size_t n, int rate, double volume) {
   const double target = raining() ? 1.0 : 0.0;
@@ -306,6 +306,16 @@ void HdView::mixRain(int16_t *pcm, size_t n, int rate, double volume) {
     // gouttes qui claquent sur la carrosserie : petits tintements aléatoires
     if (dropEnv_ < 0.02 && rnd() > 1 - 40.0 / rate) { dropEnv_ = 0.3 + 0.7 * std::fabs(rnd()); dropF_ = 2 * PI * (1800 + 2400 * std::fabs(rnd())) / rate; dropPh_ = 0; }
     if (dropEnv_ > 0.001) { v += std::sin(dropPh_) * dropEnv_ * 0.05; dropPh_ += dropF_; dropEnv_ *= 0.9985; }
+    // tonnerre : craquement si l'éclair est proche, puis grondement grave qui roule et s'éteint
+    if (thunderPending_ == 1) { thunderPending_ = 2; thunderDelay_ *= rate; }
+    if (thunderPending_ == 2 && --thunderDelay_ <= 0) { thunderPending_ = 0; thunderEnv_ = thunderGain_; thunderCrack_ = thunderGain_ > 0.75 ? thunderGain_ : 0; }
+    if (thunderEnv_ > 1e-4) {
+      thunderLp_ += (w - thunderLp_) * (2 * PI * 90.0 / rate); thunderLp2_ += (w - thunderLp2_) * (2 * PI * 320.0 / rate);
+      const double grumble = 0.6 + 0.4 * std::sin(thunderEnv_ * 40);   // roulements
+      v += (thunderLp_ * 2.6 + thunderLp2_ * 0.5) * thunderEnv_ * grumble * 0.5 + w * thunderCrack_ * 0.35;
+      thunderEnv_ *= 1 - 1.0 / (rate * 1.6);
+      thunderCrack_ *= 1 - 1.0 / (rate * 0.08);
+    }
     // pneus sur l'eau : chuintement qui monte avec la vitesse
     tyreLp_ += (w - tyreLp_) * kT; tyreBp_ += ((w - tyreLp_) - tyreBp_) * 0.5;
     v += (tyreLp_ * 0.5 + tyreBp_ * 0.4) * tyre * 0.22;
@@ -1004,7 +1014,23 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       else elev = 55 * std::cos(2 * PI * std::fmod(frame_ / 50.0 / 480.0, 1.0)) - 5;
     }
     r3d_.setSunElevation(elev);
-    r3d_.setRain(P.ultra && Renderer3D::gpu() && P.weather == 1 ? 1.0 : 0.0);
+    r3d_.setRain(P.ultra && Renderer3D::gpu() && P.weather >= 1 ? 1.0 : 0.0);
+    // orage : éclairs au hasard (toutes les 6 à 20 s), double flash, tonnerre retardé selon la distance
+    const bool storm = P.ultra && Renderer3D::gpu() && P.weather == 2;
+    const double now = frame_ / 50.0;
+    auto rnd = [&] { boltSeed_ = boltSeed_ * 1664525u + 1013904223u; return double(boltSeed_ >> 8) / 16777216.0; };
+    flash_ = 0;
+    if (storm) {
+      if (nextBolt_ < 0 || nextBolt_ > now + 60) nextBolt_ = now + 3 + rnd() * 6;
+      if (now >= nextBolt_) {
+        boltT_ = now; boltAz_ = rnd() * 2 * PI;
+        thunderDelay_ = 0.6 + rnd() * 3.4; thunderGain_ = 1.0 - (thunderDelay_ - 0.6) / 3.4 * 0.55; thunderPending_ = 1;
+        nextBolt_ = now + 6 + rnd() * 14;
+      }
+      const double a = boltT_ < 0 ? 99 : now - boltT_;
+      if (a >= 0 && a < 1.0) flash_ = std::min(1.0, std::exp(-a * 10) + (a > 0.13 ? 0.75 * std::exp(-(a - 0.13) * 6) : 0.0));
+      r3d_.setStorm(true, flash_, boltAz_, std::fmod(boltT_ * 7.31, 1.0), a);
+    } else { r3d_.setStorm(false, 0, 0, 0, -1); boltT_ = -1; }
   }
 
   // sol et collines (au plus loin, dans l'ordre)
@@ -1778,7 +1804,7 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
         if (params.particles && opp.valid && T - sn.t < 30)
           spawnImpact({opp.x, opp.yRaw * params.hScale + 8, opp.z}, sn.oppImpact, opp.fwd);
       }
-    if (params.particles && params.ultra && params.weather == 1 && Renderer3D::gpu()) {   // gerbes d'eau sous la pluie
+    if (params.particles && params.ultra && params.weather >= 1 && Renderer3D::gpu()) {   // gerbes d'eau sous la pluie
       if (opp.valid && sprayOpp_.valid && oppAir_ < 40) {
         const double sp = std::hypot(opp.x - sprayOpp_.x, opp.z - sprayOpp_.z) / std::max(dt, 1e-3);
         if (sp < 200) spawnSpray({opp.x, opp.yRaw * params.hScale, opp.z}, opp.fwd, opp.right, sp, dt, true);

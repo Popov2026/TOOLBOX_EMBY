@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-#define SCR_VERSION "v125"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
+#define SCR_VERSION "v126"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
 
 #include "banner.hpp"
 #include "hdview.hpp"
@@ -67,7 +67,7 @@ struct Options {
 #endif
   std::string hdDir;
   bool highDetail = false; // détails élevés au démarrage (touche F5)
-  int weather = 0;        // Ultra : 0 sec, 1 pluie
+  int weather = 0;        // Ultra : 0 sec, 1 pluie, 2 orage
   int timeOfDay = 0;      // Ultra : 0 cycle jour/nuit, 1 jour, 2 crépuscule, 3 nuit
   bool ultra = false;      // graphismes Ultra (HD) : herbe, asphalte, bordures de virage, brume de distance
   bool shadows = true, particles = true, antialias = true, sky = true, scenery = true;   // HD : ombres, étincelles et fumée, lissage, ciel, décor
@@ -142,7 +142,7 @@ void setOption(Options &o, const std::string &key, const std::string &val) {
   else if (key == "shock") o.tuning.shockTolerance = std::atoi(val.c_str());
   else if (key == "ombres" || key == "shadows") o.shadows = val != "0";
   else if (key == "ultra") o.ultra = val != "0";
-  else if (key == "meteo" || key == "weather") o.weather = val == "pluie" || val == "rain" || val == "1" ? 1 : 0;
+  else if (key == "meteo" || key == "weather") o.weather = val == "orage" || val == "storm" || val == "2" ? 2 : val == "pluie" || val == "rain" || val == "1" ? 1 : 0;
   else if (key == "heure" || key == "time_of_day") o.timeOfDay = val == "jour" || val == "day" ? 1 : val == "crepuscule" || val == "dusk" ? 2 : val == "nuit" || val == "night" ? 3 : 0;
   else if (key == "particules" || key == "particles") o.particles = val != "0";
   else if (key == "lissage" || key == "antialias") o.antialias = val != "0";
@@ -1152,7 +1152,7 @@ int main(int argc, char **argv) {
     {
       static const char *const TOD_FR[4] = {"cycle jour/nuit", "jour", "crépuscule", "nuit"}, *const TOD_EN[4] = {"day/night cycle", "day", "dusk", "night"};
       it.push_back({std::string(L("Heure (Ultra) : ", "Time of day (Ultra): ")) + (o.french ? TOD_FR : TOD_EN)[o.timeOfDay & 3], 30});
-      it.push_back({std::string(L("Météo (Ultra) : ", "Weather (Ultra): ")) + (o.weather ? L("pluie", "rain") : L("sec", "dry")), 31});
+      it.push_back({std::string(L("Météo (Ultra) : ", "Weather (Ultra): ")) + (o.weather == 2 ? L("orage", "storm") : o.weather ? L("pluie", "rain") : L("sec", "dry")), 31});
     }
     it.push_back({std::string(L("Rendu 3D : ", "3D renderer: ")) + (!o.openGl ? L("processeur", "CPU") : gpu.ok() ? L("carte graphique (OpenGL)", "graphics card (OpenGL)") : L("OpenGL indisponible", "OpenGL unavailable")), 26});
     it.push_back({L("Ombres des voitures : ", "Car shadows: ") + yn(o.shadows), 4});
@@ -1233,8 +1233,8 @@ int main(int argc, char **argv) {
         break;
       }
       case 31:
-        o.weather = 1 - o.weather; view->params.weather = o.weather;
-        saveIniValue(ini, {"meteo", "weather"}, o.weather ? "pluie" : "sec", "graphismes Ultra : meteo (sec, pluie) / weather");
+        o.weather = (o.weather + 1) % 3; view->params.weather = o.weather;
+        saveIniValue(ini, {"meteo", "weather"}, o.weather == 2 ? "orage" : o.weather ? "pluie" : "sec", "graphismes Ultra : meteo (sec, pluie, orage) / weather");
         break;
       case 28:
         o.joinChime = !o.joinChime;

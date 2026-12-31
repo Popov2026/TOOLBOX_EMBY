@@ -70,14 +70,15 @@ class Renderer3D {
   // brume de distance (mode Ultra) : les surfaces prennent la couleur c à mesure qu'elles s'éloignent,
   // part = amax · (1 − exp(−distance / d)) ; le décor à profondeur fixée (collines) n'est pas touché
   void setFog(bool on, uint32_t c = 0, double d = 1, double amax = 0) { fog_ = on; fogC_ = c; fogD_ = d; fogMax_ = amax; }
-  void setSunShadows(bool on) { sunShadows_ = on; }
-  void setPost(bool on) { post_ = on; }
+  void setSunShadows(bool on) { sunShadows_ = on; }   // carte graphique seulement : ombres portées du soleil
+  void setPost(bool on) { post_ = on; }   // carte graphique seulement : halo lumineux, flou de mouvement, étalonnage
   // carte graphique seulement : heure du jour (hauteur du soleil en degrés, < 0 : nuit), lampes
   // (position, portée) qui éclairent la nuit, polygones lumineux (non assombris la nuit)
   void setSunElevation(double deg) { sunElev_ = deg; }
   void addLight(const Vec3 &p, double range) { if (lights_.size() < 64) lights_.push_back({p, range}); }
   void setEmissive(bool on) { emissive_ = on; }
-  void setRain(double k) { rain_ = k; }   // pluie (0 : sec, 1 : averse) : piste mouillée et reflets   // carte graphique seulement : halo lumineux, flou de mouvement, étalonnage   // carte graphique seulement : ombres portées du soleil
+  void setRain(double k) { rain_ = k; }   // pluie (0 : sec, 1 : averse) : piste mouillée et reflets
+  void setStorm(bool on, double flash, double boltAz, double boltSeed, double boltAge) { storm_ = on; flash_ = flash; boltAz_ = boltAz; boltSeed_ = boltSeed; boltAge_ = boltAge; }   // orage : éclair (force, direction, forme, âge)
   void finish(uint32_t *out);   // rastérisation (multi-cœurs) dans out (W×H ARGB)
   int threads() const { return threads_; }
   static void warmTextures();   // précalcule les textures (sinon au premier rendu détaillé)
@@ -104,7 +105,8 @@ class Renderer3D {
   bool sky_ = false; uint32_t skyBase_ = 0; double skyT_ = 0;
   bool fog_ = false; uint32_t fogC_ = 0; double fogD_ = 1, fogMax_ = 0;
   bool sunShadows_ = false, post_ = false, emissive_ = false;
-  double sunElev_ = 45, rain_ = 0;
+  bool storm_ = false;
+  double sunElev_ = 45, rain_ = 0, flash_ = 0, boltAz_ = 0, boltSeed_ = 0, boltAge_ = -1;
   struct Light { Vec3 p; double range; };
   std::vector<Light> lights_;
   uint32_t fogged(uint32_t c, double dist) const;

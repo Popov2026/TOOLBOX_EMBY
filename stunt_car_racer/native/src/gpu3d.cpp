@@ -409,7 +409,10 @@ uniform vec3 uSunDir;   // vers le soleil
 uniform float uDay;     // 1 : jour, 0 : nuit
 uniform float uDusk;    // lever / coucher du soleil
 uniform float uRain;    // ciel couvert
+uniform float uStorm;   // orage : ciel plus sombre
+uniform vec4 uBolt;     // éclair : force du flash, direction (angle), forme, âge (s)
 out vec4 oColor;
+float jag(float t, float sd) { return sin(t * 1.7 + sd * 13.0) * 0.5 + sin(t * 4.3 + sd * 29.0) * 0.3 + sin(t * 11.1 + sd * 53.0) * 0.2; }
 float mipc(float u, float v, float foot) {
   float l = foot > 1.0 ? min(ceil(log2(foot)), 8.0) : 0.0;
   return textureLod(uCloud, vec2(u, v) / 256.0, l).r;
@@ -458,6 +461,26 @@ void main() {
       cl = mix(cl, vec3(255.0, 170.0, 120.0) * (0.55 + 0.45 * lit), uDusk * 0.6);   // dorés au crépuscule
       cl = mix(cl, vec3(118.0, 124.0, 136.0) * (0.55 + 0.45 * dense) * (0.12 + 0.88 * uDay), uRain * 0.8);
       c += (cl - c) * k * 0.92;
+    }
+  }
+  if (uStorm > 0.0) {
+    c *= 1.0 - 0.3 * uDay;
+    c = mix(c, vec3(205.0, 212.0, 235.0) * (0.45 + 0.55 * clamp(e * 3.0, 0.0, 1.0)), uBolt.x * 0.55);   // nuages illuminés
+    if (uBolt.w >= 0.0 && uBolt.w < 0.35 && (uBolt.w < 0.07 || uBolt.w > 0.12)) {   // l'éclair (deux coups)
+      vec3 rd = ray * il;
+      float az = atan(rd.x, rd.z), el = rd.y;
+      if (el > -0.01 && el < 0.34) {
+        float t = (0.34 - el) * 30.0;
+        float x = uBolt.y + 0.035 * jag(t, uBolt.z) + 0.012 * jag(t * 4.0, uBolt.z + 0.3);
+        float d = abs(mod(az - x + 3.14159265, 6.2831853) - 3.14159265);
+        float k = exp(-d / 0.0018) + exp(-d / 0.012) * 0.35;
+        if (el < 0.22) {   // branche
+          float xb = x + (0.22 - el) * 0.35 + 0.01 * jag(t * 3.0, uBolt.z + 0.7);
+          float db = abs(mod(az - xb + 3.14159265, 6.2831853) - 3.14159265);
+          k += (exp(-db / 0.0012) + exp(-db / 0.008) * 0.2) * clamp((el - 0.08) / 0.06, 0.0, 1.0);
+        }
+        c = mix(c, vec3(245.0, 245.0, 255.0), clamp(k, 0.0, 1.0));
+      }
     }
   }
   oColor = vec4(clamp(c, 0.0, 255.0) / 255.0, 1.0);
@@ -766,6 +789,7 @@ void main() {
       }
     }
   }
+  c /= max(1.0, max(c.r, max(c.g, c.b)));                        // trop clair : on garde la teinte
   c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);                    // contraste doux
   float g = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(g), c, 1.10);                                      // couleurs un peu plus vives
@@ -1060,7 +1084,9 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   float amb[3];
   {
     const double dayC[3] = {1 + (1.0 - 1) * dusk, 1 + (0.78 - 1) * dusk, 1 + (0.6 - 1) * dusk}, nightC[3] = {0.22, 0.26, 0.40};
-    for (int k = 0; k < 3; k++) amb[k] = float((nightC[k] + (dayC[k] - nightC[k]) * day) * (1 - 0.28 * r.rain_ * day));
+    const double fl[3] = {0.75, 0.8, 0.95};   // éclair : lumière blanche bleutée sur toute la scène
+    for (int k = 0; k < 3; k++)
+      amb[k] = float((nightC[k] + (dayC[k] - nightC[k]) * day) * (1 - 0.28 * r.rain_ * day) * (r.storm_ ? 1 - 0.3 * day : 1.0) + fl[k] * r.flash_);
   }
   float mt[9];
   for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) mt[i * 3 + j] = float(r.M_[i][j]);   // M en lignes = M^T en colonnes
@@ -1085,6 +1111,8 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uDay"), float(day));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uDusk"), float(dusk));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uRain"), float(r.rain_));
+    p_glUniform1f(p_glGetUniformLocation(progSky_, "uStorm"), r.storm_ ? 1.f : 0.f);
+    p_glUniform4f(p_glGetUniformLocation(progSky_, "uBolt"), float(r.flash_), float(r.boltAz_), float(r.boltSeed_), r.storm_ ? float(r.boltAge_) : -1.f);
     p_glActiveTexture(K_TEX0 + 4); glBindTexture(GL_TEXTURE_2D, tex_[4]);
     p_glBindVertexArray(vaoFull_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -1132,7 +1160,9 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     const double gr[3] = {0.55, 0.58, 0.63};   // pluie : brume grise et plus dense
     for (int k = 0; k < 3; k++) {
       f[k] += (du[k] - f[k]) * dusk * 0.55 * (1 - r.rain_); f[k] += (gr[k] - f[k]) * r.rain_ * 0.85;
-      f[k] = ni[k] + (f[k] - ni[k]) * day; fogRGB_[k] = float(f[k]);
+      f[k] = ni[k] + (f[k] - ni[k]) * day;
+      if (r.storm_) f[k] = f[k] * (1 - 0.3 * day) + 0.35 * r.flash_;
+      fogRGB_[k] = float(std::min(1.0, f[k]));
     }
     p_glUniform4f(p_glGetUniformLocation(progPoly_, "uFog"), float(f[0]), float(f[1]), float(f[2]), float(r.fogD_ * (1 - 0.45 * r.rain_)));
   }
