@@ -127,6 +127,8 @@ uniform int uNLights;       // lampes allumées la nuit (projecteurs, écrans)
 uniform vec4 uLights[32];   // position (monde), portée
 uniform float uLightK;
 uniform vec3 uFwd;          // phares : direction du regard (monde)
+uniform vec3 uSunDirP;      // vers le soleil (monde) : reflets de la carrosserie
+uniform float uGloss;       // carrosserie vernie (0 : mate)
 uniform float uRain;        // pluie : route mouillée (assombrie, flaques), reflets calculés après coup
 uniform int uShadowOn;      // ombres du soleil (carte des profondeurs vue du soleil)
 uniform sampler2D uShadow;
@@ -358,6 +360,28 @@ void main() {
       }
     }
     c *= light;
+  }
+  if (kind == 3 && uGloss > 0.0 && uTrans < 0.5) {   // carrosserie vernie : reflet du ciel, du sol et du soleil
+    float dl = max(length(vRel), 1e-3);
+    vec3 v = vRel / dl, n = dot(vN, v) > 0.0 ? -vN : vN;
+    vec3 r = reflect(v, n);
+    float day = clamp(uAmb.g * 1.25 - 0.1, 0.0, 1.0);
+    vec3 hz = uFog.rgb, zn = mix(hz * 0.25, hz * vec3(0.62, 0.74, 1.0), day);
+    vec3 env = r.y > 0.0 ? mix(min(hz * 1.3, vec3(1.0)), zn, pow(r.y, 0.4)) : mix(hz * 0.85, vec3(0.16, 0.2, 0.13) * uAmb, clamp(-r.y * 3.0, 0.0, 1.0));   // ligne d'horizon claire
+    float cosv = clamp(dot(-v, n), 0.0, 1.0);
+    float fres = 0.06 + 0.94 * pow(1.0 - cosv, 5.0);
+    c = mix(c, env, clamp(fres * 0.9 + 0.11, 0.0, 0.75) * uGloss);
+    float sh = uShadowOn != 0 ? 1.0 - sunShadow(uCamPos + vRel) : 1.0;
+    float spec = pow(max(dot(r, uSunDirP), 0.0), 90.0) * 2.2 + pow(max(dot(r, uSunDirP), 0.0), 12.0) * 0.12;
+    c += vec3(1.0, 0.96, 0.88) * spec * day * sh * (1.0 - 0.8 * uRain) * uGloss;
+    if (uLightK > 0.0) {   // la nuit : éclats des projecteurs sur la carrosserie
+      vec3 w = uCamPos + vRel;
+      for (int i = 0; i < uNLights; i++) {
+        vec3 L = uLights[i].xyz - w;
+        float ll = length(L), a = clamp(1.0 - ll / (uLights[i].w * 2.0), 0.0, 1.0);
+        c += vec3(1.0, 0.92, 0.76) * pow(max(dot(r, L / ll), 0.0), 60.0) * a * 1.6 * uLightK * uGloss;
+      }
+    }
   }
   if (uFogMax > 0.0 && (vMisc.x < 0.0 || kind >= 0))   // pas le décor à profondeur fixée sans texture (collines)
     c = mix(c, uFog.rgb, uFogMax * (1.0 - exp(-length(vRel) / uFog.w)));
@@ -1034,6 +1058,8 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform4f(p_glGetUniformLocation(progPoly_, "uFog"), float(f[0]), float(f[1]), float(f[2]), float(r.fogD_ * (1 - 0.45 * r.rain_)));
   }
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uRain"), float(r.rain_));
+  p_glUniform3f(p_glGetUniformLocation(progPoly_, "uSunDirP"), float(sunD[0]), float(sunD[1]), float(sunD[2]));
+  p_glUniform1f(p_glGetUniformLocation(progPoly_, "uGloss"), r.post_ ? 1.f : 0.f);
   p_glUniform3f(p_glGetUniformLocation(progPoly_, "uAmb"), amb[0], amb[1], amb[2]);
   {   // lampes : les 32 plus proches de la caméra
     std::vector<std::pair<double, size_t>> closest;
