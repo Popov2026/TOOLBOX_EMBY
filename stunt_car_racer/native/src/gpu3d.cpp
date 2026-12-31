@@ -549,6 +549,7 @@ uniform vec3 uSunS;      // soleil à l'écran (x, y en pixels) et force des ray
 uniform int uNLightsP;   // lampes : halo dans l'air (diffusion le long du regard)
 uniform vec4 uLightsP[32];
 uniform float uScatK;
+uniform float uFlareK;   // reflets d'objectif (à partir des parties claires floutées)
 in vec2 vUv;
 out vec4 oColor;
 float zAt(vec2 s) {
@@ -628,9 +629,48 @@ float ambientOcclusion(vec2 s) {
   }
   return clamp(ao / 12.0 * 3.5, 0.0, 1.0) * clamp((16000.0 - z) / 5000.0, 0.0, 1.0);
 }
+// gouttes sur la visière : grille de cellules qui glissent, une goutte par cellule (position, taille au
+// hasard) ; renvoie le décalage de lecture de l'image (réfraction) et la part de goutte
+vec3 drops(vec2 uv) {
+  vec2 asp = vec2(uSize.x / uSize.y, 1.0);
+  vec3 res = vec3(0.0);
+  for (int l = 0; l < 2; l++) {
+    float sc = l == 0 ? 7.0 : 13.0;
+    vec2 g = uv * asp * sc;
+    float col = floor(g.x);
+    float sp = 0.08 + 0.12 * hash1(col * 7.13 + float(l) * 3.1);
+    g.y += uT * sp * sc * 0.25 + hash1(col * 1.7) * 9.0;   // la colonne glisse vers le bas
+    vec2 id = floor(g), f = fract(g) - 0.5;
+    float h = hash1(dot(id, vec2(17.1, 113.7)) + float(l) * 41.0);
+    if (h < 0.55) continue;
+    vec2 ctr = vec2(hash1(h * 91.0) - 0.5, hash1(h * 37.0) - 0.5) * 0.5;
+    float rad = (0.13 + 0.12 * hash1(h * 13.0)) * (l == 0 ? 1.0 : 0.7);
+    vec2 d = (f - ctr) * vec2(1.0, 0.8);
+    float dl = length(d);
+    if (dl < rad) {
+      float m = smoothstep(rad, rad * 0.75, dl);
+      res.xy += d / rad * 0.035 * m / sc * 7.0;   // loupe inversée
+      res.z = max(res.z, m);
+    } else if (f.y > ctr.y && abs(f.x - ctr.x) < rad * 0.35 && f.y - ctr.y < 0.45) {   // traînée au-dessus de la goutte
+      float m = (1.0 - (f.y - ctr.y) / 0.45) * 0.5 * smoothstep(rad * 0.35, 0.0, abs(f.x - ctr.x));
+      res.xy += vec2(f.x - ctr.x, 0.0) * 0.02 * m;
+      res.z = max(res.z, m * 0.6);
+    }
+  }
+  return res;
+}
 void main() {
   vec2 s = gl_FragCoord.xy;
   vec3 c = texture(uImg, vUv).rgb;
+  float dropM = 0.0;
+  if (uRain > 0.0) {
+    vec3 dr = drops(vUv);
+    if (dr.z > 0.0) {
+      vec3 seen = texture(uImg, clamp(vUv - dr.xy * vec2(1.0, -1.0), 0.0, 1.0)).rgb;
+      c = mix(c, seen * 0.92 + 0.05, dr.z * uRain);
+      dropM = dr.z * uRain;
+    }
+  }
   if (uAoK > 0.0) c *= 1.0 - uAoK * ambientOcclusion(s);
   if (uRain > 0.0) {
     float wet = 1.0 - texture(uImg, vUv).a;
@@ -660,6 +700,22 @@ void main() {
     }
   }
   c += texture(uBloom, vUv).rgb * uBloomK;
+  if (uFlareK > 0.0) {   // reflets d'objectif : images fantômes en face des sources claires, anneau, irisation
+    vec2 fu = vec2(1.0) - vUv, gv = (vec2(0.5) - fu) * 0.36;
+    vec3 fl = vec3(0.0);
+    for (int i = 1; i < 6; i++) {
+      vec2 o = fu + gv * float(i);
+      if (o.x < 0.0 || o.y < 0.0 || o.x > 1.0 || o.y > 1.0) continue;
+      float w = pow(clamp(1.0 - length(vec2(0.5) - o) / 0.7071, 0.0, 1.0), 6.0);
+      vec3 tint = i == 1 ? vec3(0.5, 0.7, 1.0) : i == 2 ? vec3(1.0, 0.6, 0.4) : i == 3 ? vec3(0.6, 1.0, 0.6) : i == 4 ? vec3(0.9, 0.6, 1.0) : vec3(1.0, 0.9, 0.6);
+      fl += texture(uBloom, o).rgb * w * tint;
+    }
+    vec2 ho = fu + normalize(gv + 1e-5) * 0.42;
+    float hw = pow(clamp(1.0 - length(vec2(0.5) - ho) / 0.7071, 0.0, 1.0), 4.0);
+    vec2 cs = normalize(gv + 1e-5) * 0.006;
+    fl += vec3(texture(uBloom, ho - cs).r, texture(uBloom, ho).g, texture(uBloom, ho + cs).b) * hw * 0.22;
+    c += fl * uFlareK * (1.0 + dropM * 2.0);
+  }
   if (uScatK > 0.0 && uNLightsP > 0) {
     // diffusion : pour chaque lampe, intégrale exacte de 1 / distance² le long du rayon de vue, arrêtée
     // par le décor (profondeur) -> halo volumétrique, plus dense sous la pluie
@@ -1219,6 +1275,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1i(p_glGetUniformLocation(progPost_, "uNLightsP"), nLight_);
     if (nLight_) p_glUniform4fv(p_glGetUniformLocation(progPost_, "uLightsP"), nLight_, lightV_);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uScatK"), scatK_);
+    p_glUniform1f(p_glGetUniformLocation(progPost_, "uFlareK"), 0.55f);
     {   // soleil à l'écran (repère caméra : M x direction du soleil)
       const double sx = r.M_[0][0] * sunD[0] + r.M_[0][1] * sunD[1] + r.M_[0][2] * sunD[2];
       const double sy = r.M_[1][0] * sunD[0] + r.M_[1][1] * sunD[1] + r.M_[1][2] * sunD[2];
