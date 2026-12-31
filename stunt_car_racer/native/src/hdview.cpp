@@ -1013,7 +1013,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       else if (P.timeOfDay == 3) elev = -40;
       else elev = 55 * std::cos(2 * PI * std::fmod(frame_ / 50.0 / 480.0, 1.0)) - 5;
     }
-    r3d_.setSunElevation(elev);
+    r3d_.setSunElevation(elev); elevNow_ = elev;
     r3d_.setRain(P.ultra && Renderer3D::gpu() && P.weather >= 1 ? 1.0 : 0.0);
     // orage : éclairs au hasard (toutes les 6 à 20 s), double flash, tonnerre retardé selon la distance
     const bool storm = P.ultra && Renderer3D::gpu() && P.weather == 2;
@@ -1193,6 +1193,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   }
   if (P.ultra) { drawCornerBoards(c, tr, HSCALE, gy); drawBalloon(c, tr, gy, 0); drawBalloon(c, tr, gy, 1); drawBirds(c, gy); }
   if (P.ultra && Renderer3D::gpu()) drawGrass(c, tr, gy);
+  if (P.ultra && Renderer3D::gpu() && elevNow_ < 4 && P.weather == 0) drawFireworks(c, tr, gy);
   if (opp && opp->valid) {
     if (P.shadows && !(P.ultra && Renderer3D::gpu())) addShadow(*opp, HSCALE, track);   // Ultra sur carte graphique : vraie ombre
     addCar(*opp, HSCALE, m);
@@ -1265,6 +1266,70 @@ void HdView::drawBirds(const Camera &c, double gy) {
       Vec3 R[3] = {{bx, by, bz}, {bx - dx * 25, by, bz - dz * 25}, {bx - dz * wing, by + flap, bz + dx * wing}};
       r3d_.poly(L, 3, 0xff2a2c30u); r3d_.poly(R, 3, 0xff2a2c30u);
     }
+  }
+}
+
+static uint32_t blendARGB(uint32_t a, uint32_t b, double t) {   // mélange de deux couleurs (t de 0 à 1)
+  auto ch = [&](int sh) { return uint32_t(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t) << sh; };
+  return 0xff000000u | ch(16) | ch(8) | ch(0);
+}
+
+void HdView::drawFireworks(const Camera &c, const Track &tr, double gy) {
+  if (tr.secs.empty()) return;
+  const double T = frame_ / 50.0, rx = std::cos(c.yaw), rz = -std::sin(c.yaw);   // droite de la caméra
+  static const uint32_t COL[6] = {0xffff4030u, 0xff40ff60u, 0xff4080ffu, 0xffffd040u, 0xffff50e0u, 0xfff0f0ffu};
+  auto hsh = [](uint32_t x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; };
+  const double period = 0.7;   // un tir toutes les 1,3 s, chacun vit 4 s (montée 1,2 s, gerbe 2,8 s)
+  const int k1 = int(std::floor(T / period));
+  for (int k = k1 - 9; k <= k1; k++) {
+    if (k < 0) continue;
+    const uint32_t h = hsh(uint32_t(k) * 2654435761u + 17u);
+    if ((h & 7) == 0) continue;   // quelques trous dans le rythme
+    const double age = T - k * period;
+    if (age < 0 || age > 4.0) continue;
+    // tiré à côté d'un point de la piste, en retrait (on en voit toujours quelques-uns près de soi)
+    const int ns = int(tr.secs.size()), slot = k & 15;
+    if (fwK_[slot] != k) { fwK_[slot] = k; fwSec_[slot] = (std::max(0, hint_) + int((h >> 3) % 17) - 4 + ns * 4) % ns; }   // un peu devant le joueur
+    const Section &S = tr.secs[fwSec_[slot]];
+    const double ang = (h & 1023) / 1024.0 * 2 * PI, rr = 2200 + ((h >> 10) & 255) * 8;
+    const double bx = (S.lx + S.rx) / 2 + std::cos(ang) * rr, bz = (S.lz + S.rz) / 2 + std::sin(ang) * rr;
+    const double by = gy + 1900 + ((h >> 18) & 255) * 4;
+    const uint32_t col = COL[(h >> 26) % 6], col2 = COL[((h >> 26) + 2) % 6];
+    auto spark = [&](double x, double y, double z, double s, uint32_t cc) {
+      Vec3 q[4] = {{x - rx * s, y, z - rz * s}, {x, y - s, z}, {x + rx * s, y, z + rz * s}, {x, y + s, z}};   // losange
+      r3d_.poly(q, 4, cc);
+    };
+    r3d_.setEmissive(true);
+    if (age < 1.2) {   // fusée qui monte avec sa traînée
+      const double f = age / 1.2, y = gy + (by - gy) * (1 - (1 - f) * (1 - f));
+      for (int i = 0; i < 6; i++) spark(bx, y - i * 60, bz, 26 - i * 3, 0xffffe0a0u);
+    } else {
+      const double t = age - 1.2, fade = std::max(0.0, 1.0 - t / 2.8);
+      const int N = 130;
+      const double sp = 650 + ((h >> 4) & 127) * 2.5;   // vitesse d'éclatement
+      for (int i = 0; i < N; i++) {
+        const uint32_t hi = hsh(h + uint32_t(i) * 7919u);
+        const double u = (hi & 1023) / 1023.0 * 2 - 1, phi = ((hi >> 10) & 1023) / 1024.0 * 2 * PI, sq = std::sqrt(1 - u * u);
+        const double tw = (t > 1.6 && ((hi >> 20) + int(T * 30)) % 3 == 0) ? 0.3 : 1.0;   // scintillement en fin de gerbe
+        const uint32_t base = (i & 3) ? col : col2;
+        for (int j = 0; j < 4; j++) {   // étincelle et sa traînée (positions un peu plus anciennes)
+          const double tj = std::max(0.0, t - j * 0.07);
+          const double dist = sp * (1 - std::exp(-tj * 1.6));   // freinage dans l'air
+          const double x = bx + sq * std::cos(phi) * dist, z = bz + sq * std::sin(phi) * dist, y = by + u * dist - 120 * tj * tj;
+          const double kj = (1.0 - j * 0.2) * (0.55 + 0.45 * fade) * tw;
+          const uint32_t cc = j == 0 ? blendARGB(base, 0xffffffffu, 0.55 * fade) : base;   // cœur presque blanc
+          spark(x, y, z, (j == 0 ? 40 : 30 - j * 5) * (0.45 + 0.55 * fade), shadeARGB(cc, kj));
+          if (j == 0 && (i & 1)) {   // halo doux autour de l'étincelle
+            const double g = 110 * (0.5 + 0.5 * fade);
+            Vec3 o[8];
+            for (int m = 0; m < 8; m++) { const double am = m * PI / 4; o[m] = {x + rx * std::cos(am) * g, y + std::sin(am) * g, z + rz * std::cos(am) * g}; }
+            r3d_.polyAlpha(o, 8, base, float(0.16 * fade * tw));
+          }
+        }
+      }
+      if (t < 0.9) r3d_.addLight({bx, by, bz}, 9000 * (1 - t / 0.9));   // l'éclatement éclaire le circuit
+    }
+    r3d_.setEmissive(false);
   }
 }
 

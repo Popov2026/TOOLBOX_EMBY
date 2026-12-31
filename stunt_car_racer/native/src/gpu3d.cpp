@@ -384,7 +384,7 @@ void main() {
     }
   }
   if (uFogMax > 0.0 && (vMisc.x < 0.0 || kind >= 0))   // pas le décor à profondeur fixée sans texture (collines)
-    c = mix(c, uFog.rgb, uFogMax * (1.0 - exp(-length(vRel) / uFog.w)));
+    c = mix(c, uFog.rgb, uFogMax * (1.0 - exp(-length(vRel) / uFog.w)) * (vColor.a > 1.5 ? 0.2 : 1.0));   // lumières : percent la brume
   oColor = vec4(c, uTrans > 0.5 ? vMisc.y : 1.0 - wet);
 }
 )";

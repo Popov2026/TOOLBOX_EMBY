@@ -151,6 +151,7 @@ class HdView {
   void drawCornerBoards(const Camera &c, const Track &tr, double hs, double gy);
   void drawBalloon(const Camera &c, const Track &tr, double gy, int which);
   void drawBirds(const Camera &c, double gy);
+  void drawFireworks(const Camera &c, const Track &tr, double gy);   // Ultra, carte graphique, nuit : feux d'artifice qui éclairent la scène
   void drawGrass(const Camera &c, const Track &tr, double gy);   // Ultra, carte graphique : touffes d'herbe en 3D qui ondulent
   void drawCockpitHd(const Machine &m, uint32_t *out, int W, int H, double s, double ox);
   void drawCockpitFront(uint32_t *out, int W, int H);
@@ -179,6 +180,8 @@ class HdView {
   // gerbes d'eau des roues sous la pluie (avant : direction de la voiture, droite, vitesse en unités par trame)
   void spawnSpray(const Vec3 &center, const Vec3 &fwd, const Vec3 &right, double speed, double dt, bool rearOnly);
   OppPose sprayOpp_; Vec3 sprayOwn_{0, 0, 0}; bool sprayOwnOk_ = false;
+  double elevNow_ = 45;
+  int fwK_[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, fwSec_[16] = {};   // feux d'artifice : section de la piste près du joueur au tir   // hauteur du soleil de la trame (degrés)
   double shock_ = 0, boostFx_ = 0;   // effets de caméra : choc récent, chaleur du turbo (lissée)
   double flash_ = 0, nextBolt_ = -1, boltT_ = -1, boltAz_ = 0; uint32_t boltSeed_ = 777;   // orage : éclair (force, prochain, début, direction)
   double thunderDelay_ = -1, thunderGain_ = 0, thunderEnv_ = 0, thunderLp_ = 0, thunderLp2_ = 0, thunderCrack_ = 0; int thunderPending_ = 0;
