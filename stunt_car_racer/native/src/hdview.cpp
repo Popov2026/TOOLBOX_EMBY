@@ -959,6 +959,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   r3d_.setSky(P.sky, sky, frame_ / 50.0);
   r3d_.setFog(P.ultra, FOG, 14000, 0.62);
   r3d_.setSunShadows(P.ultra);
+  r3d_.setPost(P.ultra);
 
   // sol et collines (au plus loin, dans l'ordre)
   const double gy = GROUND_RAW * HSCALE, R = 2e6;

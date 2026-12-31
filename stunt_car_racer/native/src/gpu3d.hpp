@@ -33,6 +33,11 @@ class Gpu3D : public GpuBackend {
   static constexpr int SHADOW_N = 4096;   // carte des ombres du soleil (pixels de côté)
   unsigned progPoly_ = 0, progSky_ = 0, progFxaa_ = 0, vao_ = 0, vaoFull_ = 0, vbo_ = 0, ibo_ = 0;
   unsigned tex_[5] = {}, fbo_[2] = {}, color_[2] = {}, depth_ = 0;
+  // post-traitement : profondeur lisible, halo lumineux au quart de la résolution, caméra précédente
+  unsigned progBright_ = 0, progBlur_ = 0, progPost_ = 0, bloomFbo_[2] = {}, bloomTex_[2] = {};
+  int BW_ = 0, BH_ = 0;
+  float prevM_[9] = {}, prevPos_[3] = {};
+  bool havePrev_ = false;
   int W_ = 0, H_ = 0;
   std::vector<float> vtx_;
   std::vector<unsigned> idx_;

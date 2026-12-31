@@ -418,6 +418,78 @@ void main() {
 
 // navigateur : relecture en RGBA octets seulement ; la passe finale range les canaux en BGRA,
 // soit l'ordre mémoire des pixels ARGB du jeu
+// ---- post-traitement (mode Ultra) ----
+// halo : parties très claires de l'image, réduites au quart (4 lectures filtrées)
+const char *FS_BRIGHT = R"(#version 330 core
+uniform sampler2D uImg;
+uniform vec2 uTexel;    // pixel de l'image source
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec3 c = 0.25 * (texture(uImg, vUv + uTexel * vec2(-1.0, -1.0)).rgb + texture(uImg, vUv + uTexel * vec2(1.0, -1.0)).rgb +
+                   texture(uImg, vUv + uTexel * vec2(-1.0, 1.0)).rgb + texture(uImg, vUv + uTexel * vec2(1.0, 1.0)).rgb);
+  float l = max(c.r, max(c.g, c.b));
+  float k = clamp((l - 0.86) / 0.14, 0.0, 1.0);
+  oColor = vec4(c * k * k, 1.0);
+}
+)";
+// flou gaussien séparable (5 lectures filtrées = 9 pixels)
+const char *FS_BLUR = R"(#version 330 core
+uniform sampler2D uImg;
+uniform vec2 uDir;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec3 c = texture(uImg, vUv).rgb * 0.2270;
+  c += (texture(uImg, vUv + uDir * 1.3846).rgb + texture(uImg, vUv - uDir * 1.3846).rgb) * 0.3162;
+  c += (texture(uImg, vUv + uDir * 3.2308).rgb + texture(uImg, vUv - uDir * 3.2308).rgb) * 0.0703;
+  oColor = vec4(c, 1.0);
+}
+)";
+// composition : flou de mouvement (profondeur + caméra de l'image précédente), halo, étalonnage, vignette
+const char *FS_POST = R"(#version 330 core
+uniform sampler2D uImg;
+uniform sampler2D uBloom;
+uniform sampler2D uDepth;
+uniform vec2 uSize;
+uniform vec4 uProj;
+uniform mat3 uMt;        // caméra -> monde
+uniform vec3 uCamPos;
+uniform mat3 uPrevM;     // monde -> caméra, image précédente
+uniform vec3 uPrevPos;
+uniform float uMotion;   // 0 : pas de flou de mouvement
+uniform float uBloomK;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec2 s = gl_FragCoord.xy;
+  vec3 c = texture(uImg, vUv).rgb;
+  if (uMotion > 0.0) {
+    float d = texelFetch(uDepth, ivec2(s), 0).r;
+    float z = d >= 0.9999 ? 1e6 : min(exp2(48.0 * d), 1e6);
+    vec3 cam = vec3((s.x - uProj.z) * z / uProj.x, (uProj.w - s.y) * z / uProj.y, z);
+    vec3 pc = uPrevM * (uMt * cam + uCamPos - uPrevPos);
+    vec2 v = vec2(0.0);
+    if (pc.z > 1.0) v = s - vec2(uProj.z + uProj.x * pc.x / pc.z, uProj.w - uProj.y * pc.y / pc.z);
+    v *= 0.5 * uMotion;   // obturateur à 180°
+    float vl = length(v), vmax = uSize.y * 0.03;
+    if (vl > vmax) v *= vmax / vl;
+    if (length(v) > 0.6) {
+      vec3 acc = vec3(0.0);
+      for (int i = 0; i < 9; i++) acc += texture(uImg, (s + v * (float(i) / 8.0 - 0.5)) / uSize).rgb;
+      c = acc / 9.0;
+    }
+  }
+  c += texture(uBloom, vUv).rgb * uBloomK;
+  c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);                    // contraste doux
+  float g = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(vec3(g), c, 1.10);                                      // couleurs un peu plus vives
+  vec2 q = vUv - 0.5;
+  c *= 1.0 - 0.28 * dot(q, q) * 1.6;                              // vignette
+  oColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+)";
+
 const char *VS_SHADOW = R"(#version 330 core
 layout(location = 0) in vec3 aCam;
 uniform mat3 uMt;
@@ -435,11 +507,13 @@ out vec4 oColor;
 void main() { oColor = vec4(1.0); }
 )";
 
+#ifdef __EMSCRIPTEN__
 const char *FS_SWZ = R"(#version 330 core
 uniform sampler2D uImg;
 out vec4 oColor;
 void main() { oColor = texelFetch(uImg, ivec2(gl_FragCoord.xy), 0).bgra; }
 )";
+#endif
 
 GLuint compile(GLenum type, const char *src0, std::string &err) {
 #ifdef __EMSCRIPTEN__
@@ -602,7 +676,19 @@ bool Gpu3D::build(std::string &err) {
   p_glUniform1i(p_glGetUniformLocation(progFxaa_, "uImg"), 5);
   p_glGenFramebuffers(2, fbo_);
   glGenTextures(2, color_);
-  p_glGenRenderbuffers(1, &depth_);
+  glGenTextures(1, &depth_);   // profondeur en texture : lue par le flou de mouvement
+  progBright_ = link(VS_FULL, FS_BRIGHT, err);
+  progBlur_ = progBright_ ? link(VS_FULL, FS_BLUR, err) : 0;
+  progPost_ = progBlur_ ? link(VS_FULL, FS_POST, err) : 0;
+  if (!progPost_) return false;
+  p_glUseProgram(progBright_); p_glUniform1i(p_glGetUniformLocation(progBright_, "uImg"), 5);
+  p_glUseProgram(progBlur_); p_glUniform1i(p_glGetUniformLocation(progBlur_, "uImg"), 5);
+  p_glUseProgram(progPost_);
+  p_glUniform1i(p_glGetUniformLocation(progPost_, "uImg"), 5);
+  p_glUniform1i(p_glGetUniformLocation(progPost_, "uBloom"), 7);
+  p_glUniform1i(p_glGetUniformLocation(progPost_, "uDepth"), 8);
+  p_glGenFramebuffers(2, bloomFbo_);
+  glGenTextures(2, bloomTex_);
   if (glGetError() != GL_NO_ERROR) { err = L("erreur OpenGL à la préparation", "OpenGL error during setup"); return false; }
   // ombres du soleil : carte des profondeurs vue du soleil (unité de texture 6) ; facultatives : en
   // cas d'échec (mémoire de la carte graphique), le rendu continue sans elles
@@ -640,10 +726,26 @@ void Gpu3D::resize(int W, int H) {
     p_glBindFramebuffer(K_FB, fbo_[k]);
     p_glFramebufferTexture2D(K_FB, K_COLOR0, GL_TEXTURE_2D, color_[k], 0);
   }
-  p_glBindRenderbuffer(K_RB, depth_);
-  p_glRenderbufferStorage(K_RB, K_DEPTH24, W, H);
+  glBindTexture(GL_TEXTURE_2D, depth_);
+  glTexImage2D(GL_TEXTURE_2D, 0, K_DEPTH24, W, H, 0, 0x1902 /* GL_DEPTH_COMPONENT */, GL_UNSIGNED_INT, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
   p_glBindFramebuffer(K_FB, fbo_[0]);
-  p_glFramebufferRenderbuffer(K_FB, K_DEPTH_ATT, K_RB, depth_);
+  p_glFramebufferTexture2D(K_FB, K_DEPTH_ATT, GL_TEXTURE_2D, depth_, 0);
+  BW_ = std::max(1, W / 4); BH_ = std::max(1, H / 4);
+  for (int k = 0; k < 2; k++) {
+    glBindTexture(GL_TEXTURE_2D, bloomTex_[k]);
+    glTexImage2D(GL_TEXTURE_2D, 0, K_RGBA8, BW_, BH_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+    p_glBindFramebuffer(K_FB, bloomFbo_[k]);
+    p_glFramebufferTexture2D(K_FB, K_COLOR0, GL_TEXTURE_2D, bloomTex_[k], 0);
+  }
+  havePrev_ = false;
 }
 
 bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
@@ -796,14 +898,57 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   }
   glDisable(GL_DEPTH_TEST);
   int src = 0;
-  if (r.aa_ && r.W_ >= 3 && r.H_ >= 3) {   // lissage dans la seconde image
+  p_glBindVertexArray(vaoFull_);
+  if (r.post_) {
+    // halo : parties claires réduites au quart, floutées deux fois (horizontal puis vertical)
+    glViewport(0, 0, BW_, BH_);
+    p_glBindFramebuffer(K_FB, bloomFbo_[0]);
+    p_glUseProgram(progBright_);
+    p_glUniform2f(p_glGetUniformLocation(progBright_, "uTexel"), 1.f / float(r.W_), 1.f / float(r.H_));
+    p_glActiveTexture(K_TEX0 + 5); glBindTexture(GL_TEXTURE_2D, color_[0]);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    p_glUseProgram(progBlur_);
+    const GLint uDir = p_glGetUniformLocation(progBlur_, "uDir");
+    for (int it = 0; it < 2; it++) {
+      const float w = 1.f + it;
+      p_glBindFramebuffer(K_FB, bloomFbo_[1]); glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
+      p_glUniform2f(uDir, w / float(BW_), 0.f); glDrawArrays(GL_TRIANGLES, 0, 3);
+      p_glBindFramebuffer(K_FB, bloomFbo_[0]); glBindTexture(GL_TEXTURE_2D, bloomTex_[1]);
+      p_glUniform2f(uDir, 0.f, w / float(BH_)); glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    // composition dans la seconde image
+    glViewport(0, 0, r.W_, r.H_);
     p_glBindFramebuffer(K_FB, fbo_[1]);
+    p_glUseProgram(progPost_);
+    float pm[9];   // monde -> caméra (M) en colonnes
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) pm[j * 3 + i] = float(r.M_[i][j]);
+    const float pos[3] = {float(c.pos.x), float(c.pos.y), float(c.pos.z)};
+    const float jump = std::fabs(pos[0] - prevPos_[0]) + std::fabs(pos[1] - prevPos_[1]) + std::fabs(pos[2] - prevPos_[2]);
+    const bool motion = havePrev_ && jump < 3000.f;   // pas de flou après un saut de caméra (départ, vue changée)
+    p_glUniform2f(p_glGetUniformLocation(progPost_, "uSize"), float(r.W_), float(r.H_));
+    p_glUniform4f(p_glGetUniformLocation(progPost_, "uProj"), float(c.focal), float(c.focalY), float(c.cx), float(c.cy));
+    p_glUniformMatrix3fv(p_glGetUniformLocation(progPost_, "uMt"), 1, GL_FALSE, mt);
+    p_glUniform3f(p_glGetUniformLocation(progPost_, "uCamPos"), pos[0], pos[1], pos[2]);
+    p_glUniformMatrix3fv(p_glGetUniformLocation(progPost_, "uPrevM"), 1, GL_FALSE, motion ? prevM_ : pm);
+    p_glUniform3f(p_glGetUniformLocation(progPost_, "uPrevPos"), motion ? prevPos_[0] : pos[0], motion ? prevPos_[1] : pos[1], motion ? prevPos_[2] : pos[2]);
+    p_glUniform1f(p_glGetUniformLocation(progPost_, "uMotion"), motion ? 1.f : 0.f);
+    p_glUniform1f(p_glGetUniformLocation(progPost_, "uBloomK"), 0.4f);
+    p_glActiveTexture(K_TEX0 + 5); glBindTexture(GL_TEXTURE_2D, color_[0]);
+    p_glActiveTexture(K_TEX0 + 7); glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
+    p_glActiveTexture(K_TEX0 + 8); glBindTexture(GL_TEXTURE_2D, depth_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    p_glActiveTexture(K_TEX0 + 8); glBindTexture(GL_TEXTURE_2D, 0);   // la profondeur reste attachée à l'image 0
+    std::memcpy(prevM_, pm, sizeof pm); std::memcpy(prevPos_, pos, sizeof pos); havePrev_ = true;
+    src = 1;
+  } else havePrev_ = false;
+  if (r.aa_ && r.W_ >= 3 && r.H_ >= 3) {   // lissage dans l'autre image
+    const int dst = 1 - src;
+    p_glBindFramebuffer(K_FB, fbo_[dst]);
     p_glUseProgram(progFxaa_);
     p_glUniform2f(p_glGetUniformLocation(progFxaa_, "uSize"), float(r.W_), float(r.H_));
-    p_glActiveTexture(K_TEX0 + 5); glBindTexture(GL_TEXTURE_2D, color_[0]);
-    p_glBindVertexArray(vaoFull_);
+    p_glActiveTexture(K_TEX0 + 5); glBindTexture(GL_TEXTURE_2D, color_[src]);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    src = 1;
+    src = dst;
   }
   // relecture : ligne 0 de l'image OpenGL = haut de l'écran (projection retournée), pixels ARGB
 #ifdef __EMSCRIPTEN__
