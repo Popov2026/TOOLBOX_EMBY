@@ -546,6 +546,9 @@ uniform float uT;
 uniform vec3 uFogC;      // couleur de la brume (reflet de secours)
 uniform float uAoK;      // occlusion ambiante (recoins assombris)
 uniform vec3 uSunS;      // soleil à l'écran (x, y en pixels) et force des rayons (0 : aucun)
+uniform int uNLightsP;   // lampes : halo dans l'air (diffusion le long du regard)
+uniform vec4 uLightsP[32];
+uniform float uScatK;
 in vec2 vUv;
 out vec4 oColor;
 float zAt(vec2 s) {
@@ -657,6 +660,26 @@ void main() {
     }
   }
   c += texture(uBloom, vUv).rgb * uBloomK;
+  if (uScatK > 0.0 && uNLightsP > 0) {
+    // diffusion : pour chaque lampe, intégrale exacte de 1 / distance² le long du rayon de vue, arrêtée
+    // par le décor (profondeur) -> halo volumétrique, plus dense sous la pluie
+    float z = zAt(s);
+    vec3 cr = camAt(s, min(z, 1e5));
+    float T = length(cr);
+    vec3 d = (uMt * cr) / T;
+    T = min(T, 30000.0);
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < uNLightsP; i++) {
+      vec3 lo = uLightsP[i].xyz - uCamPos;
+      float b = dot(lo, d);
+      float h = sqrt(max(dot(lo, lo) - b * b, 0.0)) + 140.0;
+      float I = (atan((T - b) / h) - atan(-b / h)) / h;
+      float fade = clamp(1.0 - length(lo) / 26000.0, 0.0, 1.0);
+      acc += I * fade * clamp(uLightsP[i].w / 3200.0, 0.3, 1.0);
+    }
+    vec3 g = vec3(1.0, 0.86, 0.62) * min(acc * 26.0 * uScatK, 0.45);
+    c += g * (1.0 - c * 0.6);   // sans brûler les parties déjà claires
+  }
   if (uSunS.z > 0.0) {   // rayons de soleil : le ciel visible, étiré vers le soleil (masqué par le décor)
     vec2 dv = (uSunS.xy - s) / 36.0;
     vec2 q = s + dv * hash1(dot(s, vec2(1.0, 57.0)));
@@ -1076,6 +1099,8 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     }
     p_glUniform1i(p_glGetUniformLocation(progPoly_, "uNLights"), nl);
     if (nl) p_glUniform4fv(p_glGetUniformLocation(progPoly_, "uLights"), nl, lv);
+    std::memcpy(lightV_, lv, sizeof lv); nLight_ = nl;
+    scatK_ = float((1 - day) * (0.6 + 0.5 * r.rain_));
     p_glUniform1f(p_glGetUniformLocation(progPoly_, "uLightK"), float(1 - day));
     p_glUniform3f(p_glGetUniformLocation(progPoly_, "uFwd"), float(r.M_[2][0]), float(r.M_[2][1]), float(r.M_[2][2]));
   }
@@ -1191,6 +1216,9 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uT"), float(r.skyT_));
     p_glUniform3f(p_glGetUniformLocation(progPost_, "uFogC"), fogRGB_[0], fogRGB_[1], fogRGB_[2]);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uAoK"), 0.7f);
+    p_glUniform1i(p_glGetUniformLocation(progPost_, "uNLightsP"), nLight_);
+    if (nLight_) p_glUniform4fv(p_glGetUniformLocation(progPost_, "uLightsP"), nLight_, lightV_);
+    p_glUniform1f(p_glGetUniformLocation(progPost_, "uScatK"), scatK_);
     {   // soleil à l'écran (repère caméra : M x direction du soleil)
       const double sx = r.M_[0][0] * sunD[0] + r.M_[0][1] * sunD[1] + r.M_[0][2] * sunD[2];
       const double sy = r.M_[1][0] * sunD[0] + r.M_[1][1] * sunD[1] + r.M_[1][2] * sunD[2];

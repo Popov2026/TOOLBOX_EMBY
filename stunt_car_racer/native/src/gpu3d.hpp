@@ -38,6 +38,7 @@ class Gpu3D : public GpuBackend {
   int BW_ = 0, BH_ = 0;
   float prevM_[9] = {}, prevPos_[3] = {};
   float fogRGB_[3] = {0.7f, 0.75f, 0.8f};
+  float lightV_[32 * 4] = {}; int nLight_ = 0; float scatK_ = 0;   // lampes de la passe des polygones, réutilisées pour la diffusion
   bool havePrev_ = false;
   int W_ = 0, H_ = 0;
   std::vector<float> vtx_;
