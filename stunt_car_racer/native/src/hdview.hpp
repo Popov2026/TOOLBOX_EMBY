@@ -2,6 +2,7 @@
 // à partir de l'état du jeu d'origine (voiture, circuit), interpolée entre deux ticks de la
 // logique (8,33 Hz) pour un affichage fluide ; le cockpit d'origine est incrusté par-dessus.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -71,6 +72,8 @@ class HdView {
   bool raining() const;
   double flash() const { return flash_; }
   bool boosting = false;   // turbo enclenché (touche), pour l'onde de chaleur devant les échappements   // éclair en cours (0 à 1)
+  bool fireworksOn() const { return fwActive_.load() > 0; }
+  void mixFireworks(int16_t *pcm, size_t n, int rate, double volume);   // sifflements, détonations et crépitements
   void mixRain(int16_t *pcm, size_t n, int rate, double volume);
   bool crowdWav = false;   // hd/foule.wav chargé   // nombre d'images où l'œil a été remonté au-dessus de la route
 
@@ -180,8 +183,14 @@ class HdView {
   // gerbes d'eau des roues sous la pluie (avant : direction de la voiture, droite, vitesse en unités par trame)
   void spawnSpray(const Vec3 &center, const Vec3 &fwd, const Vec3 &right, double speed, double dt, bool rearOnly);
   OppPose sprayOpp_; Vec3 sprayOwn_{0, 0, 0}; bool sprayOwnOk_ = false;
-  double elevNow_ = 45;
-  int fwK_[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, fwSec_[16] = {};   // feux d'artifice : section de la piste près du joueur au tir   // hauteur du soleil de la trame (degrés)
+  double elevNow_ = 45;   // hauteur du soleil de la trame (degrés)
+  int fwK_[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, fwSec_[16] = {};   // feux d'artifice : section de la piste près du joueur au tir
+  int fwBoomK_[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+  // sons des feux d'artifice : file (image -> son), type 0 sifflement, 1 détonation
+  struct FwEv { int type; double delay, gain; };
+  FwEv fwEv_[32] = {}; std::atomic<unsigned> fwEvW_{0}; unsigned fwEvR_ = 0;
+  struct FwVoice { int type = -1; double delay = 0, gain = 0, t = 0, ph = 0, lp = 0, lp2 = 0; };
+  FwVoice fwV_[8]; uint32_t fwSeed_ = 31337; std::atomic<int> fwActive_{0};
   double shock_ = 0, boostFx_ = 0;   // effets de caméra : choc récent, chaleur du turbo (lissée)
   double flash_ = 0, nextBolt_ = -1, boltT_ = -1, boltAz_ = 0; uint32_t boltSeed_ = 777;   // orage : éclair (force, prochain, début, direction)
   double thunderDelay_ = -1, thunderGain_ = 0, thunderEnv_ = 0, thunderLp_ = 0, thunderLp2_ = 0, thunderCrack_ = 0; int thunderPending_ = 0;

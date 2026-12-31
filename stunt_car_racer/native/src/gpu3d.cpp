@@ -438,6 +438,21 @@ void main() {
       float hs = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
       if (hs > 0.9975) c += vec3(230.0, 235.0, 255.0) * (hs - 0.9975) * 400.0 * (1.0 - uDay) * clamp(rd.y * 6.0, 0.0, 1.0);
     }
+    {   // étoile filante : une toutes les 6 s environ, traînée qui s'efface
+      float n = floor(uT / 6.0), h1 = fract(sin(n * 91.7) * 43758.5), h2 = fract(sin(n * 37.3) * 24634.6), h3 = fract(sin(n * 13.1) * 35791.3);
+      float tau = uT - n * 6.0 - h1 * 3.0;
+      if (h3 > 0.25 && tau > 0.0 && tau < 0.8 && rd.y > 0.0) {
+        float az0 = h2 * 6.2831853, el0 = 0.3 + h3 * 0.35, da = (h1 > 0.5 ? 0.55 : -0.55), de = -0.3;
+        vec2 head = vec2(az0 + da * tau, el0 + de * tau), tail = vec2(az0 + da * max(0.0, tau - 0.28), el0 + de * max(0.0, tau - 0.28));
+        float el = asin(clamp(rd.y, -1.0, 1.0)), az = atan(rd.x, rd.z);
+        vec2 p = vec2(mod(az - head.x + 3.14159265, 6.2831853) - 3.14159265, el - head.y);
+        vec2 sg = tail - head; sg.x *= cos(el); p.x *= cos(el);
+        float u = clamp(dot(p, sg) / max(dot(sg, sg), 1e-6), 0.0, 1.0);
+        float dd = length(p - sg * u);
+        float k = exp(-dd / 0.0012) * (1.0 - u) * sin(3.14159 * tau / 0.8);
+        c += vec3(240.0, 244.0, 255.0) * k * 1.4 * (1.0 - uDay);
+      }
+    }
     float md = dot(rd, normalize(vec3(-uSunDir.x, abs(uSunDir.y) * 0.8 + 0.25, -uSunDir.z)));
     if (md > 0.9993) c = mix(c, vec3(236.0, 238.0, 226.0), 1.0 - uDay);
     else if (md > 0.995) c += vec3(60.0, 64.0, 80.0) * (md - 0.995) / 0.0043 * (1.0 - uDay);

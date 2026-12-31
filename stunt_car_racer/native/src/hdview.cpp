@@ -287,6 +287,47 @@ void HdView::mixCrowd(int16_t *pcm, size_t n, int rate, double volume) {
 
 bool HdView::raining() const { return params.ultra && params.weather >= 1 && Renderer3D::gpu() && racing(); }
 
+void HdView::mixFireworks(int16_t *pcm, size_t n, int rate, double volume) {
+  const unsigned w = fwEvW_.load(std::memory_order_acquire);
+  for (; fwEvR_ != w; fwEvR_++) {   // nouveaux sons : une voix libre (ou la plus avancée)
+    const FwEv e = fwEv_[fwEvR_ & 31];
+    int best = 0;
+    for (int i = 0; i < 8; i++) if (fwV_[i].type < 0 || fwV_[i].t > fwV_[best].t) { best = i; if (fwV_[i].type < 0) break; }
+    fwV_[best] = FwVoice{}; fwV_[best].type = e.type; fwV_[best].delay = e.delay * rate; fwV_[best].gain = e.gain;
+  }
+  auto rnd = [&] { fwSeed_ = fwSeed_ * 1664525u + 1013904223u; return double(int32_t(fwSeed_)) / 2147483648.0; };
+  bool any = false;
+  for (auto &v : fwV_) if (v.type >= 0) any = true;
+  if (!any) return;
+  for (size_t i = 0; i < n; i++) {
+    double out = 0;
+    const double nz = rnd();
+    for (auto &v : fwV_) {
+      if (v.type < 0) continue;
+      if (v.delay > 0) { v.delay -= 1; continue; }
+      const double t = v.t / rate;
+      if (v.type == 0) {   // sifflement qui monte (1,1 s)
+        if (t > 1.15) { v.type = -1; continue; }
+        const double f = 900 + 1700 * t;
+        v.ph += 2 * PI * f / rate;
+        const double env = std::min(1.0, t * 8) * (1.0 - t / 1.15);
+        v.lp += (nz - v.lp) * 0.3;
+        out += (std::sin(v.ph) * 0.6 + v.lp * 0.5) * env * v.gain * 0.12;
+      } else {   // détonation : coup sourd, puis crépitement des étincelles
+        if (t > 2.6) { v.type = -1; continue; }
+        v.lp += (nz - v.lp) * (2 * PI * 140.0 / rate); v.lp2 += (nz - v.lp2) * (2 * PI * 900.0 / rate);
+        const double boom = std::exp(-t * 7.0) * (v.lp * 5.0 + v.lp2 * 1.2) + (t < 0.01 ? nz * 0.6 : 0.0);
+        double crk = 0;
+        if (t > 0.25 && rnd() > 1.0 - 180.0 / rate * std::exp(-(t - 0.25) * 1.2)) crk = nz * 0.9;   // petits claquements
+        out += (boom * 0.32 + crk * 0.25) * v.gain;
+      }
+      v.t += 1;
+    }
+    const int x = int(pcm[i] + out * volume * 32767.0 * 0.5);
+    pcm[i] = int16_t(std::clamp(x, -32768, 32767));
+  }
+}
+
 void HdView::mixRain(int16_t *pcm, size_t n, int rate, double volume) {
   const double target = raining() ? 1.0 : 0.0;
   if (target == 0 && rainGain_ < 1e-4) { rainGain_ = 0; return; }
@@ -1193,7 +1234,8 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   }
   if (P.ultra) { drawCornerBoards(c, tr, HSCALE, gy); drawBalloon(c, tr, gy, 0); drawBalloon(c, tr, gy, 1); drawBirds(c, gy); }
   if (P.ultra && Renderer3D::gpu()) drawGrass(c, tr, gy);
-  if (P.ultra && Renderer3D::gpu() && elevNow_ < 4 && P.weather == 0) drawFireworks(c, tr, gy);
+  if (P.ultra && Renderer3D::gpu() && elevNow_ < 4 && P.weather == 0 && racing()) { fwActive_ = 300; drawFireworks(c, tr, gy); }
+  else if (fwActive_.load() > 0) fwActive_.fetch_sub(1);
   if (opp && opp->valid) {
     if (P.shadows && !(P.ultra && Renderer3D::gpu())) addShadow(*opp, HSCALE, track);   // Ultra sur carte graphique : vraie ombre
     addCar(*opp, HSCALE, m);
@@ -1290,11 +1332,23 @@ void HdView::drawFireworks(const Camera &c, const Track &tr, double gy) {
     // tiré à côté d'un point de la piste, en retrait (on en voit toujours quelques-uns près de soi)
     const int ns = int(tr.secs.size()), slot = k & 15;
     if (fwK_[slot] != k) { fwK_[slot] = k; fwSec_[slot] = (std::max(0, hint_) + int((h >> 3) % 17) - 4 + ns * 4) % ns; }   // un peu devant le joueur
+    const bool fresh = fwK_[slot] == k && age < 0.2 && fwBoomK_[slot] != -2 - k;
     const Section &S = tr.secs[fwSec_[slot]];
     const double ang = (h & 1023) / 1024.0 * 2 * PI, rr = 2200 + ((h >> 10) & 255) * 8;
     const double bx = (S.lx + S.rx) / 2 + std::cos(ang) * rr, bz = (S.lz + S.rz) / 2 + std::sin(ang) * rr;
     const double by = gy + 1900 + ((h >> 18) & 255) * 4;
     const uint32_t col = COL[(h >> 26) % 6], col2 = COL[((h >> 26) + 2) % 6];
+    {   // sons : sifflement au départ, détonation (retardée selon la distance) à l'éclatement
+      const double dist = std::sqrt((bx - c.pos.x) * (bx - c.pos.x) + (by - c.pos.y) * (by - c.pos.y) + (bz - c.pos.z) * (bz - c.pos.z));
+      const double g = std::clamp(2500.0 / std::max(dist, 1.0), 0.15, 1.0);
+      auto push = [&](int type, double delay, double gain) {
+        const unsigned w = fwEvW_.load(std::memory_order_relaxed);
+        fwEv_[w & 31] = {type, delay, gain};
+        fwEvW_.store(w + 1, std::memory_order_release);
+      };
+      if (fresh) { fwBoomK_[slot] = -2 - k; push(0, 0.0, g * 0.6); }
+      if (age >= 1.2 && fwBoomK_[slot] != k) { fwBoomK_[slot] = k; push(1, dist / 9000.0, g); }
+    }
     auto spark = [&](double x, double y, double z, double s, uint32_t cc) {
       Vec3 q[4] = {{x - rx * s, y, z - rz * s}, {x, y - s, z}, {x + rx * s, y, z + rz * s}, {x, y + s, z}};   // losange
       r3d_.poly(q, 4, cc);
