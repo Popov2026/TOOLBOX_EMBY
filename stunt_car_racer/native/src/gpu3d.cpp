@@ -891,16 +891,16 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   }
   p_glUniform3f(p_glGetUniformLocation(progPoly_, "uAmb"), amb[0], amb[1], amb[2]);
   {   // lampes : les 32 plus proches de la caméra
-    std::vector<std::pair<double, size_t>> near;
+    std::vector<std::pair<double, size_t>> closest;
     for (size_t i = 0; i < r.lights_.size(); i++) {
       const Vec3 &q = r.lights_[i].p;
-      near.push_back({(q.x - c.pos.x) * (q.x - c.pos.x) + (q.y - c.pos.y) * (q.y - c.pos.y) + (q.z - c.pos.z) * (q.z - c.pos.z), i});
+      closest.push_back({(q.x - c.pos.x) * (q.x - c.pos.x) + (q.y - c.pos.y) * (q.y - c.pos.y) + (q.z - c.pos.z) * (q.z - c.pos.z), i});
     }
-    std::sort(near.begin(), near.end());
-    const int nl = int(std::min<size_t>(near.size(), 32));
+    std::sort(closest.begin(), closest.end());
+    const int nl = int(std::min<size_t>(closest.size(), 32));
     float lv[32 * 4] = {};
     for (int i = 0; i < nl; i++) {
-      const auto &L = r.lights_[near[size_t(i)].second];
+      const auto &L = r.lights_[closest[size_t(i)].second];
       lv[i * 4] = float(L.p.x); lv[i * 4 + 1] = float(L.p.y); lv[i * 4 + 2] = float(L.p.z); lv[i * 4 + 3] = float(L.range);
     }
     p_glUniform1i(p_glGetUniformLocation(progPoly_, "uNLights"), nl);
