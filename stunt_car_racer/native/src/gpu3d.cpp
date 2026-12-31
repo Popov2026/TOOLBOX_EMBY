@@ -572,7 +572,8 @@ uniform vec3 uSunS;      // soleil à l'écran (x, y en pixels) et force des ray
 uniform int uNLightsP;   // lampes : halo dans l'air (diffusion le long du regard)
 uniform vec4 uLightsP[32];
 uniform float uScatK;
-uniform float uFlareK;   // reflets d'objectif (à partir des parties claires floutées)
+uniform float uFlareK;
+uniform vec3 uFx;        // vitesse (0 à 1), choc (0 à 1), chaleur du turbo (0 à 1)   // reflets d'objectif (à partir des parties claires floutées)
 in vec2 vUv;
 out vec4 oColor;
 float zAt(vec2 s) {
@@ -685,6 +686,16 @@ vec3 drops(vec2 uv) {
 void main() {
   vec2 s = gl_FragCoord.xy;
   vec3 c = texture(uImg, vUv).rgb;
+  if (uFx.z > 0.01) {   // turbo : l'air chaud tremble dans le bas de l'image, devant les échappements
+    float y = 1.0 - vUv.y;   // 0 en haut, 1 en bas
+    float k = uFx.z * smoothstep(0.45, 0.85, y);
+    vec2 o = vec2(sin(vUv.y * 90.0 + uT * 23.0) + sin(vUv.x * 57.0 - uT * 17.0), cos(vUv.x * 73.0 + uT * 19.0)) * 0.0022 * k;
+    c = texture(uImg, vUv + o).rgb;
+  }
+  if (uFx.y > 0.01) {   // choc : couleurs dédoublées vers les bords
+    vec2 q = (vUv - 0.5) * 0.012 * uFx.y;
+    c = vec3(texture(uImg, vUv + q).r, c.g, texture(uImg, vUv - q).b);
+  }
   float dropM = 0.0;
   if (uRain > 0.0) {
     vec3 dr = drops(vUv);
@@ -720,6 +731,15 @@ void main() {
       vec3 acc = vec3(0.0);
       for (int i = 0; i < 9; i++) acc += texture(uImg, (s + v * (float(i) / 8.0 - 0.5)) / uSize).rgb;
       c = acc / 9.0;
+    }
+  }
+  if (uFx.x > 0.25) {   // vitesse : flou radial, bords qui filent, centre net
+    vec2 dv = vUv - vec2(0.5, 0.45);
+    float k = smoothstep(0.25, 1.0, uFx.x) * smoothstep(0.12, 0.6, length(dv));
+    if (k > 0.01) {
+      vec3 acc = c;
+      for (int i = 1; i < 7; i++) acc += texture(uImg, vUv - dv * (float(i) * 0.008 * k)).rgb;
+      c = mix(c, acc / 7.0, k);
     }
   }
   c += texture(uBloom, vUv).rgb * uBloomK;
@@ -1306,6 +1326,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     if (nLight_) p_glUniform4fv(p_glGetUniformLocation(progPost_, "uLightsP"), nLight_, lightV_);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uScatK"), scatK_);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uFlareK"), 0.55f);
+    p_glUniform3f(p_glGetUniformLocation(progPost_, "uFx"), float(r.fxSpeed_), float(r.fxShock_), float(r.fxBoost_));
     {   // soleil à l'écran (repère caméra : M x direction du soleil)
       const double sx = r.M_[0][0] * sunD[0] + r.M_[0][1] * sunD[1] + r.M_[0][2] * sunD[2];
       const double sy = r.M_[1][0] * sunD[0] + r.M_[1][1] * sunD[1] + r.M_[1][2] * sunD[2];

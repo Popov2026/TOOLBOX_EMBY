@@ -1031,6 +1031,8 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       if (a >= 0 && a < 1.0) flash_ = std::min(1.0, std::exp(-a * 10) + (a > 0.13 ? 0.75 * std::exp(-(a - 0.13) * 6) : 0.0));
       r3d_.setStorm(true, flash_, boltAz_, std::fmod(boltT_ * 7.31, 1.0), a);
     } else { r3d_.setStorm(false, 0, 0, 0, -1); boltT_ = -1; }
+    if (P.ultra && Renderer3D::gpu()) r3d_.setCameraFx(wind_, shock_, boostFx_);
+    else r3d_.setCameraFx(0, 0, 0);
   }
 
   // sol et collines (au plus loin, dans l'ordre)
@@ -1818,6 +1820,9 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
       sprayOwn_ = own; sprayOwnOk_ = true;
     } else sprayOwnOk_ = false;
     sprayOpp_ = opp;
+    shock_ *= std::pow(0.88, dt);
+    boostFx_ += ((boosting && racing() ? 1.0 : 0.0) - boostFx_) * (1 - std::pow(0.85, dt));
+    if (ownImpact_ > 0) shock_ = std::max(shock_, std::min(1.0, ownImpact_ / 22.0));
     if (ownImpact_ > 0) {   // choc de notre voiture : gerbe devant le capot
       const double sy = std::sin(p.yaw), cy = std::cos(p.yaw);
       if (params.particles)

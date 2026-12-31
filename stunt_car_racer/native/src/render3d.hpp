@@ -79,6 +79,7 @@ class Renderer3D {
   void setEmissive(bool on) { emissive_ = on; }
   void setRain(double k) { rain_ = k; }   // pluie (0 : sec, 1 : averse) : piste mouillée et reflets
   void setStorm(bool on, double flash, double boltAz, double boltSeed, double boltAge) { storm_ = on; flash_ = flash; boltAz_ = boltAz; boltSeed_ = boltSeed; boltAge_ = boltAge; }   // orage : éclair (force, direction, forme, âge)
+  void setCameraFx(double speed, double shock, double boost) { fxSpeed_ = speed; fxShock_ = shock; fxBoost_ = boost; }   // flou de vitesse, choc, chaleur du turbo
   void finish(uint32_t *out);   // rastérisation (multi-cœurs) dans out (W×H ARGB)
   int threads() const { return threads_; }
   static void warmTextures();   // précalcule les textures (sinon au premier rendu détaillé)
@@ -106,6 +107,7 @@ class Renderer3D {
   bool fog_ = false; uint32_t fogC_ = 0; double fogD_ = 1, fogMax_ = 0;
   bool sunShadows_ = false, post_ = false, emissive_ = false;
   bool storm_ = false;
+  double fxSpeed_ = 0, fxShock_ = 0, fxBoost_ = 0;
   double sunElev_ = 45, rain_ = 0, flash_ = 0, boltAz_ = 0, boltSeed_ = 0, boltAge_ = -1;
   struct Light { Vec3 p; double range; };
   std::vector<Light> lights_;

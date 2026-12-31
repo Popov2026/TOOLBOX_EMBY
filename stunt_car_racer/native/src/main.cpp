@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-#define SCR_VERSION "v126"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
+#define SCR_VERSION "v127"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
 
 #include "banner.hpp"
 #include "hdview.hpp"
@@ -1538,6 +1538,7 @@ int main(int argc, char **argv) {
     j.fire = keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL] || keys[SDL_SCANCODE_LSHIFT] ||
              keys[SDL_SCANCODE_RSHIFT] || keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT] || keys[bindSc[4]];
     throttleNow = j.up; boostNow = j.fire;
+    if (view) view->boosting = boostNow;
     // en multijoueur, les menus lisent le joystick à travers le lien : un appui bref pourrait être manqué
     double tNow = double(SDL_GetPerformanceCounter()) / double(SDL_GetPerformanceFrequency());
     bool padStart = false;
