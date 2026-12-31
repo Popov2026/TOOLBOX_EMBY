@@ -881,6 +881,8 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
           Vec3 fr[4] = {P(sg * (hl + 70) - 70, dB + 40, top - 20), P(sg * (hl + 70) + 70, dB + 40, top - 20),
                         P(sg * (hl + 70) + 70, dB + 40, top + 70), P(sg * (hl + 70) - 70, dB + 40, top + 70)};
           face(fr, 4, 0xff3a3e44u);
+          r3d_.addLight(P(sg * (hl + 70), dB * 0.2, top), 3200);   // la nuit : éclaire la tribune et la piste devant
+          r3d_.setEmissive(true);
           for (int lx = 0; lx < 4; lx++)
             for (int ly = 0; ly < 2; ly++) {
               const double u0 = sg * (hl + 70) - 62 + lx * 33, v0 = top - 12 + ly * 41;
@@ -888,6 +890,7 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
               Vec3 lq[4] = {P(u0, dB + 38, v0), P(u0 + 27, dB + 38, v0), P(u0 + 27, dB + 38, v0 + 34), P(u0, dB + 38, v0 + 34)};
               face(lq, 4, shadeARGB(0xfffff4d0u, fl));
             }
+          r3d_.setEmissive(false);
         }
         // écran géant (une tribune sur deux) : au bout, sur deux pieds, motif lumineux qui défile
         if (sd % 2 == 0 && dist < 24000) {
@@ -897,6 +900,7 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
           static const uint32_t LED[6] = {0xff2456b8u, 0xff35a0e8u, 0xfff2f2f2u, 0xffe0801cu, 0xffd02a2au, 0xff2f8a46u};
           const int NB = 8;
           const double sc = std::fmod(T * 0.8, 1.0);
+          r3d_.setEmissive(true);   // écran lumineux : pas assombri la nuit
           for (int b = 0; b < NB; b++) {   // bandes en biais qui glissent
             const double u0 = a0 + sw * (b + sc - 1) / (NB - 1), u1 = u0 + sw / (NB - 1);
             const double c0 = std::clamp(u0, a0, a0 + sw), c1 = std::clamp(u1, a0, a0 + sw);
@@ -906,6 +910,8 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
           }
           // bandeau clignotant en bas de l'écran
           if (std::fmod(T, 1.0) < 0.6) { Vec3 q[4] = {P(a0 + 20, 15, s0 + 14), P(a0 + sw - 20, 15, s0 + 14), P(a0 + sw - 20, 15, s0 + 44), P(a0 + 20, 15, s0 + 44)}; face(q, 4, 0xfff6f6f6u); }
+          r3d_.setEmissive(false);
+          r3d_.addLight(P(a0 + sw / 2, -150, s0 + sh / 2), 1400);
         }
       }
     }
@@ -960,6 +966,16 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   r3d_.setFog(P.ultra, FOG, 14000, 0.62);
   r3d_.setSunShadows(P.ultra);
   r3d_.setPost(P.ultra);
+  {   // heure du jour (Ultra, carte graphique) : hauteur du soleil ; cycle complet en 8 minutes de jeu
+    double elev = 45;
+    if (P.ultra && Renderer3D::gpu()) {
+      if (P.timeOfDay == 1) elev = 45;
+      else if (P.timeOfDay == 2) elev = 3;
+      else if (P.timeOfDay == 3) elev = -40;
+      else elev = 55 * std::cos(2 * PI * std::fmod(frame_ / 50.0 / 480.0, 1.0)) - 5;
+    }
+    r3d_.setSunElevation(elev);
+  }
 
   // sol et collines (au plus loin, dans l'ordre)
   const double gy = GROUND_RAW * HSCALE, R = 2e6;

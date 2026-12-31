@@ -71,7 +71,12 @@ class Renderer3D {
   // part = amax · (1 − exp(−distance / d)) ; le décor à profondeur fixée (collines) n'est pas touché
   void setFog(bool on, uint32_t c = 0, double d = 1, double amax = 0) { fog_ = on; fogC_ = c; fogD_ = d; fogMax_ = amax; }
   void setSunShadows(bool on) { sunShadows_ = on; }
-  void setPost(bool on) { post_ = on; }   // carte graphique seulement : halo lumineux, flou de mouvement, étalonnage   // carte graphique seulement : ombres portées du soleil
+  void setPost(bool on) { post_ = on; }
+  // carte graphique seulement : heure du jour (hauteur du soleil en degrés, < 0 : nuit), lampes
+  // (position, portée) qui éclairent la nuit, polygones lumineux (non assombris la nuit)
+  void setSunElevation(double deg) { sunElev_ = deg; }
+  void addLight(const Vec3 &p, double range) { if (lights_.size() < 64) lights_.push_back({p, range}); }
+  void setEmissive(bool on) { emissive_ = on; }   // carte graphique seulement : halo lumineux, flou de mouvement, étalonnage   // carte graphique seulement : ombres portées du soleil
   void finish(uint32_t *out);   // rastérisation (multi-cœurs) dans out (W×H ARGB)
   int threads() const { return threads_; }
   static void warmTextures();   // précalcule les textures (sinon au premier rendu détaillé)
@@ -79,7 +84,7 @@ class Renderer3D {
   Vec3 toCam(const Vec3 &p) const;
 
  private:
-  struct SPoly { int first, n; uint32_t color; float ia, ib, ic; float ymin, ymax; float fixedDepth; int tex; float alpha; int cfirst, cn; };
+  struct SPoly { int first, n; uint32_t color; float ia, ib, ic; float ymin, ymax; float fixedDepth; int tex; float alpha; int cfirst, cn; bool emis = false; };
   std::vector<Vec3> cv_;   // sommets découpés au plan proche, repère caméra (moteur OpenGL)
   static inline GpuBackend *gpu_ = nullptr;
   struct TexPlane { TexInfo t; Vec3 n; double d; };   // plan du polygone dans le monde : n·p = d
@@ -97,7 +102,10 @@ class Renderer3D {
   void skyBand(uint32_t *out, int k, int n);      // ciel des pixels vides
   bool sky_ = false; uint32_t skyBase_ = 0; double skyT_ = 0;
   bool fog_ = false; uint32_t fogC_ = 0; double fogD_ = 1, fogMax_ = 0;
-  bool sunShadows_ = false, post_ = false;
+  bool sunShadows_ = false, post_ = false, emissive_ = false;
+  double sunElev_ = 45;
+  struct Light { Vec3 p; double range; };
+  std::vector<Light> lights_;
   uint32_t fogged(uint32_t c, double dist) const;
   int W_ = 0, H_ = 0, threads_ = 1;
   Camera cam_;

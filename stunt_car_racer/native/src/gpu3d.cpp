@@ -46,6 +46,7 @@ GLF(void, glUniform1f, (GLint, GLfloat))
 GLF(void, glUniform2f, (GLint, GLfloat, GLfloat))
 GLF(void, glUniform3f, (GLint, GLfloat, GLfloat, GLfloat))
 GLF(void, glUniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat))
+GLF(void, glUniform4fv, (GLint, GLsizei, const GLfloat *))
 GLF(void, glUniformMatrix3fv, (GLint, GLsizei, GLboolean, const GLfloat *))
 GLF(void, glGenVertexArrays, (GLsizei, GLuint *))
 GLF(void, glBindVertexArray, (GLuint))
@@ -74,7 +75,7 @@ bool loadGl() {
 #define L(name) ok = ok && (p_##name = reinterpret_cast<name##_t>(SDL_GL_GetProcAddress(#name))) != nullptr;
   L(glCreateShader) L(glShaderSource) L(glCompileShader) L(glGetShaderiv) L(glGetShaderInfoLog) L(glCreateProgram)
   L(glAttachShader) L(glLinkProgram) L(glGetProgramiv) L(glGetProgramInfoLog) L(glDeleteShader) L(glUseProgram)
-  L(glGetUniformLocation) L(glUniform1i) L(glUniform1f) L(glUniform2f) L(glUniform3f) L(glUniform4f) L(glUniformMatrix3fv)
+  L(glGetUniformLocation) L(glUniform1i) L(glUniform1f) L(glUniform2f) L(glUniform3f) L(glUniform4f) L(glUniform4fv) L(glUniformMatrix3fv)
   L(glGenVertexArrays) L(glBindVertexArray) L(glGenBuffers) L(glBindBuffer) L(glBufferData) L(glVertexAttribPointer)
   L(glEnableVertexAttribArray) L(glGenFramebuffers) L(glBindFramebuffer) L(glFramebufferTexture2D) L(glGenRenderbuffers)
   L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture) L(glDrawBuffers)
@@ -119,6 +120,12 @@ flat in vec4 vColor; flat in vec3 vMisc, vO, vU, vV, vR, vN; flat in vec4 vSW;
 uniform vec3 uCamPos;
 uniform float uFocal;
 uniform float uTrans;      // 1 : passe des surfaces semi-transparentes
+uniform vec3 uAmb;          // lumière du jour / du crépuscule / de la nuit (1 : plein jour)
+uniform float uShadowK;     // force des ombres du soleil
+uniform int uNLights;       // lampes allumées la nuit (projecteurs, écrans)
+uniform vec4 uLights[32];   // position (monde), portée
+uniform float uLightK;
+uniform vec3 uFwd;          // phares : direction du regard (monde)
 uniform int uShadowOn;      // ombres du soleil (carte des profondeurs vue du soleil)
 uniform sampler2D uShadow;
 uniform mat3 uLight;        // monde -> repère du soleil (droite, haut, direction)
@@ -321,7 +328,25 @@ void main() {
     float foot = dist / uFocal / max(0.08, cosI);
     c = shade(kind, c, uCamPos + vRel, foot);
   }
-  if (uShadowOn != 0 && uTrans < 0.5) c *= 1.0 - 0.45 * sunShadow(uCamPos + vRel);
+  if (uShadowOn != 0 && uTrans < 0.5) c *= 1.0 - uShadowK * sunShadow(uCamPos + vRel);
+  if (vColor.a < 1.5) {   // pas les surfaces lumineuses (projecteurs, écrans)
+    vec3 light = uAmb;
+    if (uLightK > 0.0) {
+      vec3 w = uCamPos + vRel;
+      float dl = length(vRel);
+      if (dl > 1.0) {   // phares : faisceau en cône devant la voiture
+        float cone = smoothstep(0.80, 0.95, dot(vRel / dl, uFwd));
+        float a = clamp(1.0 - dl / 5200.0, 0.0, 1.0);
+        light += vec3(1.0, 0.96, 0.86) * (a * cone * 0.85 * uLightK);
+      }
+      for (int i = 0; i < uNLights; i++) {
+        vec3 L = uLights[i].xyz - w;
+        float a = clamp(1.0 - length(L) / uLights[i].w, 0.0, 1.0);
+        light += vec3(1.0, 0.9, 0.72) * (a * a * 1.7 * uLightK);
+      }
+    }
+    c *= light;
+  }
   if (uFogMax > 0.0 && (vMisc.x < 0.0 || kind >= 0))   // pas le décor à profondeur fixée sans texture (collines)
     c = mix(c, uFog.rgb, uFogMax * (1.0 - exp(-length(vRel) / uFog.w)));
   oColor = vec4(c, vMisc.y);
@@ -344,6 +369,9 @@ uniform vec3 uCamPos;
 uniform vec3 uBase;     // couleur du ciel de la palette (0..255)
 uniform float uT;       // temps (s)
 uniform sampler2D uCloud;
+uniform vec3 uSunDir;   // vers le soleil
+uniform float uDay;     // 1 : jour, 0 : nuit
+uniform float uDusk;    // lever / coucher du soleil
 out vec4 oColor;
 float mipc(float u, float v, float foot) {
   float l = foot > 1.0 ? min(ceil(log2(foot)), 8.0) : 0.0;
@@ -352,7 +380,9 @@ float mipc(float u, float v, float foot) {
 void main() {
   vec3 hz = uBase + (vec3(232.0, 240.0, 255.0) - uBase) * 0.62;
   vec3 zn = uBase * vec3(0.62, 0.72, 0.92);
-  vec3 sun = normalize(vec3(0.62, 0.14, 0.72));
+  hz = mix(vec3(16.0, 22.0, 42.0), hz, uDay); zn = mix(vec3(3.0, 5.0, 14.0), zn, uDay);   // nuit
+  hz = mix(hz, vec3(255.0, 146.0, 74.0), uDusk * 0.8); zn = mix(zn, vec3(70.0, 74.0, 140.0), uDusk * 0.45);   // crépuscule
+  vec3 sun = uSunDir;
   float dxc = gl_FragCoord.x - uProj.z, dy = -(gl_FragCoord.y - uProj.w) / uProj.y;
   vec3 ray = uMt * vec3(dxc / uProj.x, dy, 1.0);
   float il = 1.0 / length(ray);
@@ -360,7 +390,18 @@ void main() {
   float t = sqrt(clamp(e, 0.0, 1.0));
   vec3 c = hz + (zn - hz) * t;
   float sd = dot(ray, sun) * il;
-  if (sd > 0.9) {
+  if (uDay < 0.98) {   // étoiles et lune la nuit
+    vec3 rd = ray * il;
+    if (rd.y > 0.0) {
+      vec3 cell = floor(rd * 420.0);
+      float hs = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+      if (hs > 0.9975) c += vec3(230.0, 235.0, 255.0) * (hs - 0.9975) * 400.0 * (1.0 - uDay) * clamp(rd.y * 6.0, 0.0, 1.0);
+    }
+    float md = dot(rd, normalize(vec3(-uSunDir.x, abs(uSunDir.y) * 0.8 + 0.25, -uSunDir.z)));
+    if (md > 0.9993) c = mix(c, vec3(236.0, 238.0, 226.0), 1.0 - uDay);
+    else if (md > 0.995) c += vec3(60.0, 64.0, 80.0) * (md - 0.995) / 0.0043 * (1.0 - uDay);
+  }
+  if (sd > 0.9 && sun.y > -0.12) {
     float h = (sd - 0.9) * 10.0;
     float glow = min(1.0, h * h * h * h * 0.35 + (sd > 0.9994 ? 1.0 : sd > 0.999 ? (sd - 0.999) * 2500.0 : 0.0));
     c += (vec3(255.0, 246.0, 222.0) - c) * glow;
@@ -375,6 +416,8 @@ void main() {
     if (k > 0.0) {
       float dense = clamp(nv * 2.2, 0.0, 1.0), lit = max(0.0, sd);
       vec3 cl = vec3(248.0 - 52.0 * dense + 7.0 * lit, 249.0 - 48.0 * dense + 4.0 * lit, 252.0 - 38.0 * dense);
+      cl = mix(cl * vec3(0.10, 0.11, 0.16), cl, uDay);                    // nuages sombres la nuit
+      cl = mix(cl, vec3(255.0, 170.0, 120.0) * (0.55 + 0.45 * lit), uDusk * 0.6);   // dorés au crépuscule
       c += (cl - c) * k * 0.92;
     }
   }
@@ -765,6 +808,18 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   if (p_glCheckFramebufferStatus(K_FB) != K_FB_OK) { failed_ = true; restore(); return false; }
   glViewport(0, 0, r.W_, r.H_);
   const Camera &c = r.cam_;
+  // heure du jour : hauteur du soleil -> jour, crépuscule, nuit ; direction du soleil (même azimut
+  // que l'éclairage de la piste)
+  auto smooth = [](double a, double b, double x) { double t = std::clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3 - 2 * t); };
+  const double elevD = r.sunElev_, elev = elevD * 3.14159265358979 / 180;
+  const double day = smooth(-6, 10, elevD), dusk = std::clamp(1 - std::fabs(elevD - 3) / 14, 0.0, 1.0);
+  const double azx = 0.6585, azz = 0.7526;
+  const double sunD[3] = {azx * std::cos(elev), std::sin(elev), azz * std::cos(elev)};
+  float amb[3];
+  {
+    const double dayC[3] = {1 + (1.0 - 1) * dusk, 1 + (0.78 - 1) * dusk, 1 + (0.6 - 1) * dusk}, nightC[3] = {0.22, 0.26, 0.40};
+    for (int k = 0; k < 3; k++) amb[k] = float(nightC[k] + (dayC[k] - nightC[k]) * day);
+  }
   float mt[9];
   for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) mt[i * 3 + j] = float(r.M_[i][j]);   // M en lignes = M^T en colonnes
   auto chan = [](uint32_t v, int sh) { return float((v >> sh) & 255) / 255.f; };
@@ -784,6 +839,9 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform3f(p_glGetUniformLocation(progSky_, "uCamPos"), float(c.pos.x), float(c.pos.y), float(c.pos.z));
     p_glUniform3f(p_glGetUniformLocation(progSky_, "uBase"), float((r.skyBase_ >> 16) & 255), float((r.skyBase_ >> 8) & 255), float(r.skyBase_ & 255));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uT"), float(r.skyT_));
+    p_glUniform3f(p_glGetUniformLocation(progSky_, "uSunDir"), float(sunD[0]), float(sunD[1]), float(sunD[2]));
+    p_glUniform1f(p_glGetUniformLocation(progSky_, "uDay"), float(day));
+    p_glUniform1f(p_glGetUniformLocation(progSky_, "uDusk"), float(dusk));
     p_glActiveTexture(K_TEX0 + 4); glBindTexture(GL_TEXTURE_2D, tex_[4]);
     p_glBindVertexArray(vaoFull_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -798,7 +856,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
       const Renderer3D::TexPlane *tp = p.tex >= 0 ? &r.texs_[size_t(p.tex)] : nullptr;
       for (int i = 0; i < p.cn; i++) {
         const Vec3 &v = r.cv_[size_t(p.cfirst + i)];
-        float row[29] = {float(v.x), float(v.y), float(v.z), chan(p.color, 16), chan(p.color, 8), chan(p.color, 0), 1.f,
+        float row[29] = {float(v.x), float(v.y), float(v.z), chan(p.color, 16), chan(p.color, 8), chan(p.color, 0), p.emis ? 2.f : 1.f,
                          p.fixedDepth, p.alpha, float(tp ? tp->t.kind + 1 : 0)};
         if (tp) {
           const TexInfo &t = tp->t;
@@ -825,8 +883,33 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   p_glUniformMatrix3fv(p_glGetUniformLocation(progPoly_, "uMt"), 1, GL_FALSE, mt);
   p_glUniform3f(p_glGetUniformLocation(progPoly_, "uCamPos"), float(c.pos.x), float(c.pos.y), float(c.pos.z));
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uFocal"), float(c.focal));
-  p_glUniform4f(p_glGetUniformLocation(progPoly_, "uFog"), float((r.fogC_ >> 16) & 255) / 255.f, float((r.fogC_ >> 8) & 255) / 255.f,
-                float(r.fogC_ & 255) / 255.f, float(r.fogD_));
+  {   // brume : dorée au crépuscule, sombre la nuit
+    double f[3] = {((r.fogC_ >> 16) & 255) / 255.0, ((r.fogC_ >> 8) & 255) / 255.0, (r.fogC_ & 255) / 255.0};
+    const double du[3] = {0.98, 0.66, 0.48}, ni[3] = {0.05, 0.06, 0.11};
+    for (int k = 0; k < 3; k++) { f[k] += (du[k] - f[k]) * dusk * 0.55; f[k] = ni[k] + (f[k] - ni[k]) * day; }
+    p_glUniform4f(p_glGetUniformLocation(progPoly_, "uFog"), float(f[0]), float(f[1]), float(f[2]), float(r.fogD_));
+  }
+  p_glUniform3f(p_glGetUniformLocation(progPoly_, "uAmb"), amb[0], amb[1], amb[2]);
+  {   // lampes : les 32 plus proches de la caméra
+    std::vector<std::pair<double, size_t>> near;
+    for (size_t i = 0; i < r.lights_.size(); i++) {
+      const Vec3 &q = r.lights_[i].p;
+      near.push_back({(q.x - c.pos.x) * (q.x - c.pos.x) + (q.y - c.pos.y) * (q.y - c.pos.y) + (q.z - c.pos.z) * (q.z - c.pos.z), i});
+    }
+    std::sort(near.begin(), near.end());
+    const int nl = int(std::min<size_t>(near.size(), 32));
+    float lv[32 * 4] = {};
+    for (int i = 0; i < nl; i++) {
+      const auto &L = r.lights_[near[size_t(i)].second];
+      lv[i * 4] = float(L.p.x); lv[i * 4 + 1] = float(L.p.y); lv[i * 4 + 2] = float(L.p.z); lv[i * 4 + 3] = float(L.range);
+    }
+    p_glUniform1i(p_glGetUniformLocation(progPoly_, "uNLights"), nl);
+    if (nl) p_glUniform4fv(p_glGetUniformLocation(progPoly_, "uLights"), nl, lv);
+    p_glUniform1f(p_glGetUniformLocation(progPoly_, "uLightK"), float(1 - day));
+    p_glUniform3f(p_glGetUniformLocation(progPoly_, "uFwd"), float(r.M_[2][0]), float(r.M_[2][1]), float(r.M_[2][2]));
+  }
+  const float shadowK = float(0.45 * smooth(2, 14, elevD));
+  p_glUniform1f(p_glGetUniformLocation(progPoly_, "uShadowK"), shadowK);
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uFogMax"), r.fog_ ? float(r.fogMax_) : 0.f);
   for (int t = 0; t < 4; t++) { p_glActiveTexture(K_TEX0 + GLenum(t)); glBindTexture(GL_TEXTURE_2D, tex_[t]); }
   const GLint uTrans = p_glGetUniformLocation(progPoly_, "uTrans");
@@ -839,9 +922,9 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   fill(r.polys_);
   // ombres du soleil : profondeur de la scène vue du soleil (projection orthogonale), puis chaque
   // pixel compare sa distance au soleil à celle de la carte
-  const bool shadows = r.sunShadows_ && shadowTex_ && progShadow_;
+  const bool shadows = r.sunShadows_ && shadowTex_ && progShadow_ && shadowK > 0.01f;
   if (shadows) {
-    const double SL[3] = {0.42, 0.62, 0.48};   // vers le soleil (même côté que l'éclairage de la piste)
+    const double SL[3] = {sunD[0], sunD[1], sunD[2]};   // vers le soleil (plus bas : ombres plus longues)
     double sl = std::sqrt(SL[0] * SL[0] + SL[1] * SL[1] + SL[2] * SL[2]);
     const double dz[3] = {-SL[0] / sl, -SL[1] / sl, -SL[2] / sl};   // direction de la lumière
     double rx[3] = {dz[2], 0, -dz[0]}; double rl = std::hypot(rx[0], rx[2]); rx[0] /= rl; rx[2] /= rl;

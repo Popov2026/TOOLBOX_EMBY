@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-#define SCR_VERSION "v118"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
+#define SCR_VERSION "v119"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
 
 #include "banner.hpp"
 #include "hdview.hpp"
@@ -67,6 +67,7 @@ struct Options {
 #endif
   std::string hdDir;
   bool highDetail = false; // détails élevés au démarrage (touche F5)
+  int timeOfDay = 0;      // Ultra : 0 cycle jour/nuit, 1 jour, 2 crépuscule, 3 nuit
   bool ultra = false;      // graphismes Ultra (HD) : herbe, asphalte, bordures de virage, brume de distance
   bool shadows = true, particles = true, antialias = true, sky = true, scenery = true;   // HD : ombres, étincelles et fumée, lissage, ciel, décor
   int density = 1;   // densité du décor (1 à 4) : arbres, panneaux, tribunes, voitures garées
@@ -140,6 +141,7 @@ void setOption(Options &o, const std::string &key, const std::string &val) {
   else if (key == "shock") o.tuning.shockTolerance = std::atoi(val.c_str());
   else if (key == "ombres" || key == "shadows") o.shadows = val != "0";
   else if (key == "ultra") o.ultra = val != "0";
+  else if (key == "heure" || key == "time_of_day") o.timeOfDay = val == "jour" || val == "day" ? 1 : val == "crepuscule" || val == "dusk" ? 2 : val == "nuit" || val == "night" ? 3 : 0;
   else if (key == "particules" || key == "particles") o.particles = val != "0";
   else if (key == "lissage" || key == "antialias") o.antialias = val != "0";
   else if (key == "ciel" || key == "sky") o.sky = val != "0";
@@ -650,6 +652,7 @@ int main(int argc, char **argv) {
     view->params.flameImages = o.hdTextures;   // flammes HD avec les autres textures HD
     view->params.highDetail = highDetail || o.ultra;
     view->params.ultra = o.ultra;
+    view->params.timeOfDay = o.timeOfDay;
     view->params.shadows = o.shadows; view->params.particles = o.particles; view->params.antialias = o.antialias; view->params.sky = o.sky; view->params.scenery = o.scenery; view->params.density = o.density;
     m->enableLayers(true);   // couches toujours suivies : F8 bascule sans délai
     hdImages = view->loadAssets(*m, o.hdTextures ? hdDir : "");
@@ -1141,6 +1144,10 @@ int main(int argc, char **argv) {
     it.push_back({L("Affichage HD : ", "HD display: ") + yn(hd) + "  (F8)", 2});
     it.push_back({L("Détails élevés : ", "High detail: ") + yn(highDetail) + "  (F5)", 3});
     it.push_back({L("Graphismes Ultra : ", "Ultra graphics: ") + yn(o.ultra), 29});
+    {
+      static const char *const TOD_FR[4] = {"cycle jour/nuit", "jour", "crépuscule", "nuit"}, *const TOD_EN[4] = {"day/night cycle", "day", "dusk", "night"};
+      it.push_back({std::string(L("Heure (Ultra) : ", "Time of day (Ultra): ")) + (o.french ? TOD_FR : TOD_EN)[o.timeOfDay & 3], 30});
+    }
     it.push_back({std::string(L("Rendu 3D : ", "3D renderer: ")) + (!o.openGl ? L("processeur", "CPU") : gpu.ok() ? L("carte graphique (OpenGL)", "graphics card (OpenGL)") : L("OpenGL indisponible", "OpenGL unavailable")), 26});
     it.push_back({L("Ombres des voitures : ", "Car shadows: ") + yn(o.shadows), 4});
     it.push_back({L("Étincelles et fumée : ", "Sparks and smoke: ") + yn(o.particles), 5});
@@ -1213,6 +1220,12 @@ int main(int argc, char **argv) {
         else view->params.highDetail = highDetail;
         saveFlag({"ultra"}, o.ultra, "graphismes Ultra (HD) : herbe, asphalte, bordures, brume / Ultra graphics");
         break;
+      case 30: {
+        o.timeOfDay = (o.timeOfDay + 1) & 3; view->params.timeOfDay = o.timeOfDay;
+        static const char *const TOD_INI[4] = {"cycle", "jour", "crepuscule", "nuit"};
+        saveIniValue(ini, {"heure", "time_of_day"}, TOD_INI[o.timeOfDay], "graphismes Ultra : heure (cycle, jour, crepuscule, nuit) / time of day");
+        break;
+      }
       case 28:
         o.joinChime = !o.joinChime;
         saveFlag({"sonnerie", "join_chime"}, o.joinChime, "multijoueur : sonnerie quand un joueur arrive / chime when a player arrives");
