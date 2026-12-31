@@ -582,7 +582,7 @@ void main() {
       vec3 v = normalize(camAt(s, zAt(s)));
       float cosv = abs(dot(v, transpose(uMt) * vec3(0.0, 1.0, 0.0)));
       float fres = 0.2 + 0.8 * pow(1.0 - cosv, 3.0);
-      c = mix(c, rc, clamp(wet * fres * found * 1.6, 0.0, 0.92));
+      c = mix(c, rc, clamp(wet * fres * found * 1.2, 0.0, 0.62));
     }
   }
   if (uMotion > 0.0) {

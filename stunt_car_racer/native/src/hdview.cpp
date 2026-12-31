@@ -285,6 +285,35 @@ void HdView::mixCrowd(int16_t *pcm, size_t n, int rate, double volume) {
   crowd_.mix(pcm, n, rate, volume, crowdSrc_, b.p.x, b.p.z, vx, vz);
 }
 
+bool HdView::raining() const { return params.ultra && params.weather == 1 && Renderer3D::gpu() && racing(); }
+
+void HdView::mixRain(int16_t *pcm, size_t n, int rate, double volume) {
+  const double target = raining() ? 1.0 : 0.0;
+  if (target == 0 && rainGain_ < 1e-4) { rainGain_ = 0; return; }
+  auto rnd = [&] { rainSeed_ = rainSeed_ * 1664525u + 1013904223u; return double(int32_t(rainSeed_)) / 2147483648.0; };
+  const double kLp = 1 - std::exp(-2 * PI * 2600.0 / rate), kLp2 = 1 - std::exp(-2 * PI * 700.0 / rate);
+  const double kHp = std::exp(-2 * PI * 250.0 / rate);
+  const double kT = 1 - std::exp(-2 * PI * 3800.0 / rate);
+  const double tyre = std::pow(std::clamp(wind_, 0.0, 1.0), 1.3);
+  for (size_t i = 0; i < n; i++) {
+    rainGain_ += (target - rainGain_) * 0.00005;   // fondu d'une seconde environ
+    const double w = rnd();
+    // averse : bruit large, aigus adoucis, graves coupés (pas de grondement)
+    rainLp_ += (w - rainLp_) * kLp; rainLp2_ += (w - rainLp2_) * kLp2;
+    const double band = rainLp_ * 0.7 + rainLp2_ * 0.5;
+    rainHp_ = kHp * (rainHp_ + band - rainHpIn_); rainHpIn_ = band;
+    double v = rainHp_ * 0.24;
+    // gouttes qui claquent sur la carrosserie : petits tintements aléatoires
+    if (dropEnv_ < 0.02 && rnd() > 1 - 40.0 / rate) { dropEnv_ = 0.3 + 0.7 * std::fabs(rnd()); dropF_ = 2 * PI * (1800 + 2400 * std::fabs(rnd())) / rate; dropPh_ = 0; }
+    if (dropEnv_ > 0.001) { v += std::sin(dropPh_) * dropEnv_ * 0.05; dropPh_ += dropF_; dropEnv_ *= 0.9985; }
+    // pneus sur l'eau : chuintement qui monte avec la vitesse
+    tyreLp_ += (w - tyreLp_) * kT; tyreBp_ += ((w - tyreLp_) - tyreBp_) * 0.5;
+    v += (tyreLp_ * 0.5 + tyreBp_ * 0.4) * tyre * 0.22;
+    const int x = int(pcm[i] + v * rainGain_ * volume * 32767.0);
+    pcm[i] = int16_t(std::clamp(x, -32768, 32767));
+  }
+}
+
 bool HdView::racing() const { return !snaps_.empty() && frame_ - lastTickFrame_ < 40; }
 
 Pose HdView::poseAt(double t) const {
@@ -1383,10 +1412,30 @@ void HdView::spawnImpact(const Vec3 &at, int strength, const Vec3 &dir) {
   if (particles_.size() > 600) particles_.erase(particles_.begin(), particles_.begin() + long(particles_.size() - 600));
 }
 
+void HdView::spawnSpray(const Vec3 &c, const Vec3 &f, const Vec3 &r, double speed, double dt, bool rearOnly) {
+  if (speed < 2.5 || dt <= 0) return;
+  auto rnd = [&] { partSeed_ = partSeed_ * 1103515245u + 12345u; return double((partSeed_ >> 8) & 0xffff) / 65535.0; };
+  const double k = std::clamp((speed - 2.5) / 25.0, 0.0, 1.0);
+  for (int wh = rearOnly ? 2 : 0; wh < 4; wh++) {
+    const double ax = wh < 2 ? 95 : -95, sx = (wh & 1) ? 62 : -62;   // roues : avant / arrière, gauche / droite
+    double cnt = k * 1.6 * dt * (wh < 2 ? 0.3 : 1.0);
+    for (; cnt > 0; cnt -= 1) {
+      if (cnt < 1 && rnd() > cnt) break;
+      const Vec3 at{c.x + f.x * ax + r.x * sx, c.y + 4, c.z + f.z * ax + r.z * sx};
+      const double back = speed * (0.25 + 0.2 * rnd()), side = (rnd() - 0.5) * 3 + ((wh & 1) ? 1.2 : -1.2);
+      const Vec3 v{-f.x * back + r.x * side, 0.8 + rnd() * 1.6 * (0.5 + k), -f.z * back + r.z * side};
+      float life = float(18 + rnd() * 16);
+      particles_.push_back({at, v, life, life, float(5 + rnd() * 6 + 6 * k), 2});
+    }
+  }
+  if (particles_.size() > 900) particles_.erase(particles_.begin(), particles_.begin() + long(particles_.size() - 900));
+}
+
 void HdView::stepParticles(double dt) {
   for (auto &q : particles_) {
     q.p.x += q.v.x * dt; q.p.y += q.v.y * dt; q.p.z += q.v.z * dt;
     if (q.kind == 0) { q.v.y -= 0.9 * dt; q.v.x *= std::pow(0.97, dt); q.v.z *= std::pow(0.97, dt); }
+    else if (q.kind == 2) { q.v.y -= 0.14 * dt; q.v.x *= std::pow(0.9, dt); q.v.z *= std::pow(0.9, dt); q.size += float(0.55 * dt); }
     else { q.v.x *= std::pow(0.96, dt); q.v.z *= std::pow(0.96, dt); q.v.y *= std::pow(0.985, dt); q.size += float(0.5 * dt); }
     q.life -= float(dt);
   }
@@ -1407,7 +1456,7 @@ void HdView::drawParticles(const Camera &c) {
     } else {   // fumée : carré face à la caméra, gris, de plus en plus pâle
       // près de la caméra : de plus en plus transparente (pas de voile sur tout l'écran)
       const double dx = q.p.x - c.pos.x, dy = q.p.y - c.pos.y, dz = q.p.z - c.pos.z, dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-      const float near = float(std::clamp((dist - 80) / 220, 0.0, 1.0));
+      const float near = q.kind == 2 ? float(std::clamp((dist - 150) / 300, 0.0, 1.0)) : float(std::clamp((dist - 80) / 220, 0.0, 1.0));
       if (near <= 0) continue;
       double w = q.size;
       Vec3 s[8];   // bouffée : octogone face à la caméra
@@ -1415,7 +1464,8 @@ void HdView::drawParticles(const Camera &c) {
         double a = i * 0.785398 + 0.39, cx = std::cos(a) * w, cy = std::sin(a) * w;
         s[i] = {q.p.x + R.x * cx, q.p.y + cy, q.p.z + R.z * cx};
       }
-      r3d_.polyAlpha(s, 8, 0xff9a9a9au, 0.45f * f * near);
+      if (q.kind == 2) r3d_.polyAlpha(s, 8, 0xffe8ecf0u, 0.30f * f * std::min(1.f, (1 - f) * 8) * near);   // bruine d'eau
+      else r3d_.polyAlpha(s, 8, 0xff9a9a9au, 0.45f * f * near);
     }
   }
 }
@@ -1728,6 +1778,20 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
         if (params.particles && opp.valid && T - sn.t < 30)
           spawnImpact({opp.x, opp.yRaw * params.hScale + 8, opp.z}, sn.oppImpact, opp.fwd);
       }
+    if (params.particles && params.ultra && params.weather == 1 && Renderer3D::gpu()) {   // gerbes d'eau sous la pluie
+      if (opp.valid && sprayOpp_.valid && oppAir_ < 40) {
+        const double sp = std::hypot(opp.x - sprayOpp_.x, opp.z - sprayOpp_.z) / std::max(dt, 1e-3);
+        if (sp < 200) spawnSpray({opp.x, opp.yRaw * params.hScale, opp.z}, opp.fwd, opp.right, sp, dt, true);
+      }
+      const Vec3 own{p.x, p.y * params.hScale / 0.5, p.z};
+      if (sprayOwnOk_) {
+        const double sp = std::hypot(own.x - sprayOwn_.x, own.z - sprayOwn_.z) / std::max(dt, 1e-3);
+        const double sy = std::sin(p.yaw), cy = std::cos(p.yaw);
+        if (sp < 200 && std::fabs(own.y - sprayOwn_.y) < 60) spawnSpray(own, {sy, 0, cy}, {cy, 0, -sy}, sp, dt, false);
+      }
+      sprayOwn_ = own; sprayOwnOk_ = true;
+    } else sprayOwnOk_ = false;
+    sprayOpp_ = opp;
     if (ownImpact_ > 0) {   // choc de notre voiture : gerbe devant le capot
       const double sy = std::sin(p.yaw), cy = std::cos(p.yaw);
       if (params.particles)
@@ -2034,3 +2098,4 @@ void HdView::drawPanelText(uint32_t *out, int W, int H) {
 void HdView::drawCockpitFront(uint32_t *out, int W, int H) { blendImage(ckFront_, out, size_t(W) * H); }
 
 }  // namespace scr
+

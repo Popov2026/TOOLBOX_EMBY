@@ -67,6 +67,9 @@ class HdView {
   void setDensity(int d) { if (d != params.density) { params.density = d; scenery_.clear(); crowdTrack_ = -1; } }
   // encouragements des tribunes (décor HD) ajoutés à une trame de son ; volume 0 à 2
   void mixCrowd(int16_t *pcm, size_t n, int rate, double volume);
+  // pluie (Ultra, carte graphique) : averse et chuintement des pneus sur la piste mouillée
+  bool raining() const;
+  void mixRain(int16_t *pcm, size_t n, int rate, double volume);
   bool crowdWav = false;   // hd/foule.wav chargé   // nombre d'images où l'œil a été remonté au-dessus de la route
 
   // à appeler après chaque trame émulée
@@ -168,6 +171,10 @@ class HdView {
   int ownDamage_ = -1, ownImpact_ = 0;   // dégâts de la voiture du joueur ($10939-$1093B) : nouveaux chocs
   uint32_t partSeed_ = 12345;
   void spawnImpact(const Vec3 &at, int strength, const Vec3 &dir);
+  // gerbes d'eau des roues sous la pluie (avant : direction de la voiture, droite, vitesse en unités par trame)
+  void spawnSpray(const Vec3 &center, const Vec3 &fwd, const Vec3 &right, double speed, double dt, bool rearOnly);
+  OppPose sprayOpp_; Vec3 sprayOwn_{0, 0, 0}; bool sprayOwnOk_ = false;
+  uint32_t rainSeed_ = 99991; double rainLp_ = 0, rainLp2_ = 0, rainHp_ = 0, rainHpIn_ = 0, tyreLp_ = 0, tyreBp_ = 0, dropEnv_ = 0, dropPh_ = 0, dropF_ = 0, rainGain_ = 0;
   void drawParticles(const Camera &c);
   uint32_t flameTick_ = 0;
   std::vector<Track> tracks_;

@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-#define SCR_VERSION "v120"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
+#define SCR_VERSION "v121"   // même numéro que SCR_RELAY_VERSION (server/scr_relay.cpp)
 
 #include "banner.hpp"
 #include "hdview.hpp"
@@ -783,16 +783,18 @@ int main(int argc, char **argv) {
       if (!muted) horn.mix(mixed.data(), mixed.size(), AUDIO_RATE, o.volume);
       if (!muted) chime.mix(mixed.data(), mixed.size(), AUDIO_RATE, o.volume);
       if (hd && o.crowd && !muted && view) view->mixCrowd(mixed.data(), mixed.size(), AUDIO_RATE, o.volume * o.crowdVolume);
+      if (hd && !muted && view) view->mixRain(mixed.data(), mixed.size(), AUDIO_RATE, o.volume);
       if (SDL_GetQueuedAudioSize(audio) <= Uint32(AUDIO_RATE / 50 * 2 * 6)) SDL_QueueAudio(audio, mixed.data(), Uint32(mixed.size() * 2));
       return;
     }
     // file trop longue (émulation en avance) : on saute la trame pour garder une latence faible
     if (SDL_GetQueuedAudioSize(audio) > Uint32(AUDIO_RATE / 50 * 2 * 6)) return;
     if (pcm.empty()) return;
-    if (hd && o.crowd && !muted && view) {   // foule des tribunes (effet Doppler), ajoutée au son du jeu
+    if (hd && !muted && view && (o.crowd || view->raining())) {   // foule des tribunes (effet Doppler), pluie, ajoutées au son du jeu
       static std::vector<int16_t> mixed;
       mixed = pcm;
-      view->mixCrowd(mixed.data(), mixed.size(), AUDIO_RATE, o.volume * o.crowdVolume);
+      if (o.crowd) view->mixCrowd(mixed.data(), mixed.size(), AUDIO_RATE, o.volume * o.crowdVolume);
+      view->mixRain(mixed.data(), mixed.size(), AUDIO_RATE, o.volume);
       SDL_QueueAudio(audio, mixed.data(), Uint32(mixed.size() * 2));
       return;
     }
