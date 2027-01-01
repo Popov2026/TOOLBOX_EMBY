@@ -1057,6 +1057,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
     r3d_.setSunElevation(elev); elevNow_ = elev;
     r3d_.setRain(P.ultra && Renderer3D::gpu() && (P.weather == 1 || P.weather == 2) ? 1.0 : 0.0);
     r3d_.setMist(P.ultra && Renderer3D::gpu() && P.weather == 3 ? 1.0 : 0.0, GROUND_RAW * HSCALE);
+    r3d_.setSnow(P.ultra && Renderer3D::gpu() && P.weather == 4 ? 1.0 : 0.0);
     // orage : éclairs au hasard (toutes les 6 à 20 s), double flash, tonnerre retardé selon la distance
     const bool storm = P.ultra && Renderer3D::gpu() && P.weather == 2;
     const double now = frame_ / 50.0;
@@ -1237,7 +1238,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   if (P.ultra && Renderer3D::gpu()) { drawGrass(c, tr, gy); drawSkids(); }
   else r3d_.setGrass(Renderer3D::GrassField{});
   if (P.ultra && Renderer3D::gpu() && elevNow_ < 4 && P.weather == 0 && racing()) { fwActive_ = 300; drawFireworks(c, tr, gy); }
-  if (P.ultra && Renderer3D::gpu() && elevNow_ > 4 && P.weather != 1 && P.weather != 2) drawBirds(c, tr, gy);
+  if (P.ultra && Renderer3D::gpu() && elevNow_ > 4 && (P.weather == 0 || P.weather == 3)) drawBirds(c, tr, gy);
   else if (fwActive_.load() > 0) fwActive_.fetch_sub(1);
   if (opp && opp->valid) {
     if (P.shadows && !(P.ultra && Renderer3D::gpu())) addShadow(*opp, HSCALE, track);   // Ultra sur carte graphique : vraie ombre
@@ -2110,7 +2111,7 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
         if (ownImpact_ > 0) skidLand_ = 12;   // réception : gomme écrasée sur quelques trames
         if (skidLand_ > 0 && ground) { k = std::max(k, 0.9); skidLand_ -= dt; }
         // temps sec : poussière hors piste (et à la réception sur l'herbe), fumée des pneus qui dérapent sur la route
-        if (params.particles && (params.weather == 0 || params.weather == 3) && ground) {
+        if (params.particles && (params.weather == 0 || params.weather >= 3) && ground) {   // neige : gerbes de poudreuse
           auto rnd = [&] { partSeed_ = partSeed_ * 1103515245u + 12345u; return double((partSeed_ >> 8) & 0xffff) / 65535.0; };
           const double sp = std::hypot(own.x - skidPos_.x, own.z - skidPos_.z) / dt;
           const Vec3 back{-sy, 0, -cy};
@@ -2119,6 +2120,7 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
             if (onRoad == 0 && sp > 8 && sp < 200) n = std::clamp((sp - 8) / 40.0, 0.0, 1.0) * 1.3 * dt;
             if (onRoad == 0 && ownImpact_ > 0) n += 10;
             if (onRoad > 0 && k > 0.3) { n = k * 1.1 * dt; kind = 5; size = 14; }
+            if (params.weather == 4) { kind = 5; size *= 1.3; if (onRoad == 0) n *= 1.5; }   // poudreuse blanche
             for (; n > 0; n -= 1) {
               if (n < 1 && rnd() > n) break;
               const double bk = sp * (0.15 + 0.15 * rnd());

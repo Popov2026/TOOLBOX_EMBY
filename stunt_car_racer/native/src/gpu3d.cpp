@@ -127,7 +127,7 @@ uniform mat3 uMt;
 uniform vec3 uCamPos;
 uniform sampler2D uMask;
 uniform vec4 uBox;       // coin (x, z) et taille du masque
-uniform float uGround, uTime, uWind, uSpacing, uRadius;
+uniform float uGround, uTime, uWind, uSpacing, uRadius, uSnowV;
 uniform int uN;
 out vec3 vRel;
 out vec3 vNrm;
@@ -148,7 +148,7 @@ void main() {
   vec3 fwd = uMt * vec3(0.0, 0.0, 1.0);
   if (dens <= r4 || d < 110.0 || dot(vec3(rel.x, uGround - uCamPos.y, rel.y), fwd) < -300.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float grow = clamp((dens - r4) / 0.25, 0.0, 1.0);   // pousse en douceur à l'entrée de la zone
-  float H = (16.0 + 30.0 * r3 * r3) * (0.6 + 0.4 * m) * grow * smoothstep(110.0, 260.0, d);   // couchée sous la voiture
+  float H = (16.0 + 30.0 * r3 * r3) * (0.6 + 0.4 * m) * grow * smoothstep(110.0, 260.0, d) * (1.0 - 0.55 * uSnowV);   // couchée sous la voiture, à moitié enfouie sous la neige
   float ang = r1 * 6.2831853 + r2 * 2.0;
   vec2 dir = vec2(cos(ang), sin(ang)), side = vec2(-dir.y, dir.x);
   float t = aBlade.x;
@@ -192,6 +192,7 @@ uniform sampler2D uShadow;
 uniform mat3 uLight;
 uniform vec4 uShadowBox;
 uniform float uShadowDepth;
+uniform float uSnow;
 out vec4 oColor;
 float sunShadow(vec3 w) {
   vec3 l = uLight * (w - uShadowBox.xyz);
@@ -237,6 +238,7 @@ void main() {
   vec3 sun = normalize(uSunDirP);
   vec3 root = vec3(0.10, 0.20, 0.05), tip = vec3(0.45, 0.62, 0.20);
   vec3 alb = mix(root, tip, smoothstep(0.0, 1.0, vT)) * vTint;
+  alb = mix(alb, vec3(0.88, 0.9, 0.95), uSnow * (0.6 + 0.35 * smoothstep(0.2, 1.0, vT)));   // neige : brins poudrés
   float sh = uShadowOn != 0 ? 1.0 - uShadowK * 1.6 * sunShadow(uCamPos + vRel) : 1.0;
   sh *= 1.0 - min(0.9, uShadowK * 1.9) * cloudShadow(uCamPos + vRel, uSunDirP);
   float day = clamp(uAmb.g * 1.25 - 0.1, 0.0, 1.0);
@@ -253,6 +255,7 @@ void main() {
       light += vec3(1.0, 0.9, 0.72) * (a * a * 1.7 * uLightK) * ao;
     }
   }
+  light = mix(light, uAmb * (0.9 + 0.2 * vT), uSnow * 0.85);   // neige : lumière diffuse, pas d'ombre au pied
   vec3 c = alb * light;
   if (uFogMax > 0.0) c = mix(c, uFog.rgb, uFogMax * (1.0 - exp(-length(vRel) / uFog.w)));
   oColor = vec4(c, 1.0);
@@ -273,6 +276,7 @@ uniform float uLightK;
 uniform vec3 uFwd;          // phares : direction du regard (monde)
 uniform vec3 uSunDirP;      // vers le soleil (monde) : reflets de la carrosserie
 uniform float uGloss;       // carrosserie vernie (0 : mate)
+uniform float uSnow;        // neige : surfaces tournées vers le ciel blanchies
 uniform float uRain;        // pluie : route mouillée (assombrie, flaques), reflets calculés après coup
 uniform int uShadowOn;      // ombres du soleil (carte des profondeurs vue du soleil)
 uniform sampler2D uShadow;
@@ -509,6 +513,17 @@ void main() {
     } else if (kind == 0) { wet = uRain * 0.08; c *= 1.0 - 0.18 * uRain; }
     else c *= 1.0 - 0.12 * uRain;
   }
+  if (uSnow > 0.0 && uTrans < 0.5 && vColor.a < 1.5 && kind != 3 && kind != 4 && kind != 5 && kind != 8 && kind != 9) {   // neige
+    vec3 w = uCamPos + vRel;
+    float n1 = vnoise(w.x / 260.0, w.z / 260.0, 5u), n2 = vnoise(w.x / 60.0, w.z / 60.0, 9u);
+    float up = smoothstep(0.35, 0.8, abs(vN.y));
+    float k = up * (0.75 + 0.25 * n1);
+    if (kind == 1) k *= 0.25 + 0.55 * smoothstep(0.35, 0.75, n1 * 0.7 + n2 * 0.3);   // route : tassée, traces sombres
+    else if (kind == 6) k *= 0.3;
+    k = max(k, 0.12 * smoothstep(0.55, 0.8, n2));   // quelques flocons collés partout
+    vec3 snowC = vec3(0.90, 0.92, 0.97) * (0.92 + 0.08 * n2);
+    c = mix(c, snowC, clamp(k * uSnow, 0.0, 1.0));
+  }
   if (uShadowOn != 0 && uTrans < 0.5) c *= 1.0 - uShadowK * sunShadow(uCamPos + vRel);
   if (uTrans < 0.5 && vColor.a < 1.5) c *= 1.0 - uShadowK * 1.25 * cloudShadow(uCamPos + vRel, uSunDirP);   // nuages qui passent
   if (vColor.a < 1.5) {   // pas les surfaces lumineuses (projecteurs, écrans)
@@ -577,6 +592,7 @@ uniform vec3 uSunDir;   // vers le soleil
 uniform float uDay;     // 1 : jour, 0 : nuit
 uniform float uDusk;    // lever / coucher du soleil
 uniform float uRain;    // ciel couvert
+uniform float uSnow;    // neige : ciel blanc laiteux
 uniform float uBow;     // arc-en-ciel (pluie avec du soleil)
 uniform float uStorm;   // orage : ciel plus sombre
 uniform vec4 uBolt;     // éclair : force du flash, direction (angle), forme, âge (s)
@@ -612,6 +628,7 @@ void main() {
   hz = mix(vec3(16.0, 22.0, 42.0), hz, uDay); zn = mix(vec3(3.0, 5.0, 14.0), zn, uDay);   // nuit
   hz = mix(hz, vec3(255.0, 146.0, 74.0), uDusk * 0.8); zn = mix(zn, vec3(70.0, 74.0, 140.0), uDusk * 0.45);   // crépuscule
   hz = mix(hz, vec3(150.0, 156.0, 166.0) * (0.12 + 0.88 * uDay), uRain * 0.85); zn = mix(zn, vec3(92.0, 98.0, 110.0) * (0.12 + 0.88 * uDay), uRain * 0.85);
+  hz = mix(hz, vec3(214.0, 218.0, 226.0) * (0.12 + 0.88 * uDay), uSnow * 0.8); zn = mix(zn, vec3(170.0, 176.0, 188.0) * (0.12 + 0.88 * uDay), uSnow * 0.8);
   vec3 sun = uSunDir;
   float dxc = gl_FragCoord.x - uProj.z, dy = -(gl_FragCoord.y - uProj.w) / uProj.y;
   vec3 ray = uMt * vec3(dxc / uProj.x, dy, 1.0);
@@ -843,6 +860,7 @@ uniform vec4 uLightsP[32];
 uniform float uScatK;
 uniform float uFlareK;
 uniform vec3 uMist;      // brouillard au sol : force, niveau du sol, épaisseur (hauteur d'échelle)
+uniform float uSnow;     // neige : flocons qui tombent
 uniform float uHeat;     // mirage de chaleur sur le bitume (soleil, temps sec)
 uniform vec3 uFx;        // vitesse (0 à 1), choc (0 à 1), chaleur du turbo (0 à 1)   // reflets d'objectif (à partir des parties claires floutées)
 in vec2 vUv;
@@ -1037,6 +1055,29 @@ void main() {
       vec3 acc = c;
       for (int i = 1; i < 7; i++) acc += texture(uImg, vUv - dv * (float(i) * 0.008 * k)).rgb;
       c = mix(c, acc / 7.0, k);
+    }
+  }
+  if (uSnow > 0.0) {   // flocons : quatre plans, du plus proche (gros, flou, rapide) au plus lointain
+    float zs = zAt(s);
+    vec2 asp = vec2(uSize.x / uSize.y, 1.0);
+    for (int l = 0; l < 4; l++) {
+      float fl = float(l);
+      float sc = 6.0 + fl * 7.0;                     // cellules par hauteur d'image
+      float dist = 250.0 + fl * 700.0;               // distance du plan
+      if (zs < dist) continue;                       // caché par le décor
+      vec2 g = vUv * asp * sc;
+      g.y += uT * (1.4 - fl * 0.22) * (1.0 + 0.5 * uFx.x) * sc * 0.12;   // chute, plus vite en roulant
+      g.x += sin(uT * 0.6 + fl) * 0.6 + uFx.x * (vUv.x - 0.5) * 2.0 * sc * 0.1;
+      vec2 id = floor(g), f = fract(g) - 0.5;
+      float h = fract(sin(dot(id, vec2(27.1, 91.7)) + fl * 13.0) * 43758.5453);
+      if (h < 0.35) continue;
+      vec2 ctr = vec2(fract(h * 71.3), fract(h * 23.9)) - 0.5;
+      ctr.x += sin(uT * (1.0 + h) + h * 30.0) * 0.18;   // tourbillonne
+      ctr *= 0.6;
+      float rad = (0.05 + 0.05 * fract(h * 9.7)) * (1.0 + (3.0 - fl) * 0.18);
+      float d = length((f - ctr) * vec2(1.0, 0.85 + 0.3 * uFx.x));
+      float a = smoothstep(rad, rad * (l == 0 ? 0.2 : 0.55), d) * (l == 0 ? 0.55 : 0.85 - fl * 0.12);
+      c = mix(c, vec3(0.95, 0.96, 1.0) * (0.35 + 0.65 * clamp(uFogC.g * 1.2, 0.0, 1.0)), a * uSnow);
     }
   }
   c += texture(uBloom, vUv).rgb * uBloomK;
@@ -1439,7 +1480,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     const double dayC[3] = {1 + (1.0 - 1) * dusk, 1 + (0.78 - 1) * dusk, 1 + (0.6 - 1) * dusk}, nightC[3] = {0.22, 0.26, 0.40};
     const double fl[3] = {0.75, 0.8, 0.95};   // éclair : lumière blanche bleutée sur toute la scène
     for (int k = 0; k < 3; k++)
-      amb[k] = float((nightC[k] + (dayC[k] - nightC[k]) * day) * (1 - 0.28 * r.rain_ * day) * (r.storm_ ? 1 - 0.3 * day : 1.0) + fl[k] * r.flash_);
+      amb[k] = float((nightC[k] + (dayC[k] - nightC[k]) * day) * (1 - 0.28 * r.rain_ * day) * (r.storm_ ? 1 - 0.3 * day : 1.0) * (1 - 0.12 * r.snow_ * day) + fl[k] * r.flash_);
   }
   float mt[9];
   for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) mt[i * 3 + j] = float(r.M_[i][j]);   // M en lignes = M^T en colonnes
@@ -1463,7 +1504,8 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform3f(p_glGetUniformLocation(progSky_, "uSunDir"), float(sunD[0]), float(sunD[1]), float(sunD[2]));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uDay"), float(day));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uDusk"), float(dusk));
-    p_glUniform1f(p_glGetUniformLocation(progSky_, "uRain"), float(r.rain_));
+    p_glUniform1f(p_glGetUniformLocation(progSky_, "uRain"), float(std::max(r.rain_, 0.7 * r.snow_)));
+    p_glUniform1f(p_glGetUniformLocation(progSky_, "uSnow"), float(r.snow_));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uBow"), float(r.post_ && !r.storm_ ? r.rain_ * smooth(4, 14, elevD) : 0.0));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uStorm"), r.storm_ ? 1.f : 0.f);
 #ifdef __EMSCRIPTEN__
@@ -1519,13 +1561,15 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     const double gr[3] = {0.55, 0.58, 0.63};   // pluie : brume grise et plus dense
     for (int k = 0; k < 3; k++) {
       f[k] += (du[k] - f[k]) * dusk * 0.55 * (1 - r.rain_); f[k] += (gr[k] - f[k]) * r.rain_ * 0.85;
+      { const double sn[3] = {0.84, 0.86, 0.9}; f[k] += (sn[k] - f[k]) * r.snow_ * 0.85; }   // neige : brume blanche
       f[k] = ni[k] + (f[k] - ni[k]) * day;
       if (r.storm_) f[k] = f[k] * (1 - 0.3 * day) + 0.35 * r.flash_;
       fogRGB_[k] = float(std::min(1.0, f[k]));
     }
-    p_glUniform4f(p_glGetUniformLocation(progPoly_, "uFog"), float(f[0]), float(f[1]), float(f[2]), float(r.fogD_ * (1 - 0.45 * r.rain_)));
+    p_glUniform4f(p_glGetUniformLocation(progPoly_, "uFog"), float(f[0]), float(f[1]), float(f[2]), float(r.fogD_ * (1 - 0.45 * r.rain_) * (1 - 0.5 * r.snow_)));
   }
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uRain"), float(r.rain_));
+  p_glUniform1f(p_glGetUniformLocation(progPoly_, "uSnow"), float(r.snow_));
   p_glUniform3f(p_glGetUniformLocation(progPoly_, "uSunDirP"), float(sunD[0]), float(sunD[1]), float(sunD[2]));
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uGloss"), r.post_ ? 1.f : 0.f);
   p_glUniform3f(p_glGetUniformLocation(progPoly_, "uAmb"), amb[0], amb[1], amb[2]);
@@ -1549,7 +1593,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(progPoly_, "uLightK"), float(1 - day));
     p_glUniform3f(p_glGetUniformLocation(progPoly_, "uFwd"), float(r.M_[2][0]), float(r.M_[2][1]), float(r.M_[2][2]));
   }
-  const float shadowK = float(0.45 * smooth(2, 14, elevD) * (1 - 0.8 * r.rain_) * (1 - 0.6 * r.mist_));
+  const float shadowK = float(0.45 * smooth(2, 14, elevD) * (1 - 0.8 * r.rain_) * (1 - 0.6 * r.mist_) * (1 - 0.7 * r.snow_));
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uShadowK"), shadowK);
   const float cloudSh[3] = {r.post_ ? float(std::max(1e-3, r.skyT_)) : 0.f, float(r.rain_), r.storm_ ? 1.f : 0.f};
   p_glUniform3f(p_glGetUniformLocation(progPoly_, "uCloudSh"), cloudSh[0], cloudSh[1], cloudSh[2]);
@@ -1649,6 +1693,8 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(pg, "uFogMax"), r.fog_ ? float(r.fogMax_) : 0.f);
     p_glUniform1f(p_glGetUniformLocation(pg, "uShadowK"), shadowK);
     p_glUniform3f(p_glGetUniformLocation(pg, "uCloudSh"), cloudSh[0], cloudSh[1], cloudSh[2]);
+    p_glUniform1f(p_glGetUniformLocation(pg, "uSnow"), float(r.snow_));
+    p_glUniform1f(p_glGetUniformLocation(pg, "uSnowV"), float(r.snow_));
     p_glUniform1i(p_glGetUniformLocation(pg, "uNLights"), nLight_);
     if (nLight_) p_glUniform4fv(p_glGetUniformLocation(pg, "uLights"), nLight_, lightV_);
     p_glUniform1f(p_glGetUniformLocation(pg, "uLightK"), float(1 - day));
@@ -1714,6 +1760,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uMotion"), motion ? 1.f : 0.f);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uBloomK"), 0.4f);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uRain"), float(r.rain_));
+    p_glUniform1f(p_glGetUniformLocation(progPost_, "uSnow"), float(r.snow_));
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uT"), float(r.skyT_));
     p_glUniform3f(p_glGetUniformLocation(progPost_, "uFogC"), fogRGB_[0], fogRGB_[1], fogRGB_[2]);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uAoK"), 0.7f);

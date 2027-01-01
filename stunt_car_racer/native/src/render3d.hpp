@@ -77,6 +77,7 @@ class Renderer3D {
   void setSunElevation(double deg) { sunElev_ = deg; }
   void addLight(const Vec3 &p, double range) { if (lights_.size() < 64) lights_.push_back({p, range}); }
   void setEmissive(bool on) { emissive_ = on; }
+  void setSnow(double k) { snow_ = k; }   // neige (0 : aucune, 1 : tout enneigé, flocons)
   void setRain(double k) { rain_ = k; }   // pluie (0 : sec, 1 : averse) : piste mouillée et reflets
   void setStorm(bool on, double flash, double boltAz, double boltSeed, double boltAge) { storm_ = on; flash_ = flash; boltAz_ = boltAz; boltSeed_ = boltSeed; boltAge_ = boltAge; }   // orage : éclair (force, direction, forme, âge)
   void setMist(double k, double groundY) { mist_ = k; mistY_ = groundY; }   // brouillard au sol (0 à 1), niveau du sol
@@ -111,6 +112,7 @@ class Renderer3D {
   bool fog_ = false; uint32_t fogC_ = 0; double fogD_ = 1, fogMax_ = 0;
   bool sunShadows_ = false, post_ = false, emissive_ = false;
   bool storm_ = false;
+  double snow_ = 0;
   GrassField grass_;
   double mist_ = 0, mistY_ = 0;
   double fxSpeed_ = 0, fxShock_ = 0, fxBoost_ = 0;
