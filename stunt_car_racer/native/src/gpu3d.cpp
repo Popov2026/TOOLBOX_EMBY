@@ -588,6 +588,7 @@ uniform int uNLightsP;   // lampes : halo dans l'air (diffusion le long du regar
 uniform vec4 uLightsP[32];
 uniform float uScatK;
 uniform float uFlareK;
+uniform vec3 uMist;      // brouillard au sol : force, niveau du sol, épaisseur (hauteur d'échelle)
 uniform vec3 uFx;        // vitesse (0 à 1), choc (0 à 1), chaleur du turbo (0 à 1)   // reflets d'objectif (à partir des parties claires floutées)
 in vec2 vUv;
 out vec4 oColor;
@@ -773,6 +774,20 @@ void main() {
     vec2 cs = normalize(gv + 1e-5) * 0.006;
     fl += vec3(texture(uBloom, ho - cs).r, texture(uBloom, ho).g, texture(uBloom, ho + cs).b) * hw * 0.22;
     c += fl * uFlareK * (1.0 + dropM * 2.0);
+  }
+  if (uMist.x > 0.0) {   // brouillard au sol : densité qui décroît avec la hauteur, intégrée le long du regard
+    float z = zAt(s);
+    vec3 cr = camAt(s, min(z, 1e5));
+    float T = min(length(cr), 40000.0);
+    vec3 d = (uMt * cr) / length(cr);
+    vec3 pe = uCamPos + d * T * 0.5;   // milieu du trajet : nappes qui dérivent
+    float drift = 0.7 + 0.3 * sin(pe.x * 0.00031 + uT * 0.07) * sin(pe.z * 0.00027 - uT * 0.05) + 0.15 * sin((pe.x + pe.z) * 0.0011 + uT * 0.2);
+    float H = uMist.z, h0 = max(uCamPos.y - uMist.y, 0.0);
+    float k = d.y * T / H;
+    float od = abs(k) < 1e-3 ? T : H / d.y * (1.0 - exp(-k));   // ∫ exp(-(h0 + d.y t)/H) dt de 0 à T
+    od *= exp(-h0 / H) * 0.0011 * uMist.x * drift;
+    float a = 1.0 - exp(-od);
+    c = mix(c, uFogC * 1.05, clamp(a, 0.0, 0.93));
   }
   if (uScatK > 0.0 && uNLightsP > 0) {
     // diffusion : pour chaque lampe, intégrale exacte de 1 / distance² le long du rayon de vue, arrêtée
@@ -1221,11 +1236,11 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1i(p_glGetUniformLocation(progPoly_, "uNLights"), nl);
     if (nl) p_glUniform4fv(p_glGetUniformLocation(progPoly_, "uLights"), nl, lv);
     std::memcpy(lightV_, lv, sizeof lv); nLight_ = nl;
-    scatK_ = float((1 - day) * (0.6 + 0.5 * r.rain_));
+    scatK_ = float((1 - day) * (0.6 + 0.5 * r.rain_ + 0.9 * r.mist_));
     p_glUniform1f(p_glGetUniformLocation(progPoly_, "uLightK"), float(1 - day));
     p_glUniform3f(p_glGetUniformLocation(progPoly_, "uFwd"), float(r.M_[2][0]), float(r.M_[2][1]), float(r.M_[2][2]));
   }
-  const float shadowK = float(0.45 * smooth(2, 14, elevD) * (1 - 0.8 * r.rain_));
+  const float shadowK = float(0.45 * smooth(2, 14, elevD) * (1 - 0.8 * r.rain_) * (1 - 0.6 * r.mist_));
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uShadowK"), shadowK);
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uFogMax"), r.fog_ ? float(r.fogMax_) : 0.f);
   for (int t = 0; t < 4; t++) { p_glActiveTexture(K_TEX0 + GLenum(t)); glBindTexture(GL_TEXTURE_2D, tex_[t]); }
@@ -1341,6 +1356,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     if (nLight_) p_glUniform4fv(p_glGetUniformLocation(progPost_, "uLightsP"), nLight_, lightV_);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uScatK"), scatK_);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uFlareK"), 0.55f);
+    p_glUniform3f(p_glGetUniformLocation(progPost_, "uMist"), float(r.mist_), float(r.mistY_), 900.f);
     p_glUniform3f(p_glGetUniformLocation(progPost_, "uFx"), float(r.fxSpeed_), float(r.fxShock_), float(r.fxBoost_));
     {   // soleil à l'écran (repère caméra : M x direction du soleil)
       const double sx = r.M_[0][0] * sunD[0] + r.M_[0][1] * sunD[1] + r.M_[0][2] * sunD[2];

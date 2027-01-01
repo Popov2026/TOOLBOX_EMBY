@@ -52,7 +52,7 @@ struct HdParams {
   bool sky = true;                         // ciel dégradé avec soleil et nuages (sinon couleur unie d'origine)
   bool ultra = false;                      // graphismes Ultra : herbe, asphalte, bordures de virage, brume de distance
   int timeOfDay = 0;                       // Ultra sur carte graphique : 0 cycle jour/nuit, 1 jour, 2 crépuscule, 3 nuit
-  int weather = 0;                         // Ultra sur carte graphique : 0 sec, 1 pluie, 2 orage
+  int weather = 0;                         // Ultra sur carte graphique : 0 sec, 1 pluie, 2 orage, 3 brouillard
 };
 
 class HdView {

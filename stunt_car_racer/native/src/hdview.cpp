@@ -285,7 +285,7 @@ void HdView::mixCrowd(int16_t *pcm, size_t n, int rate, double volume) {
   crowd_.mix(pcm, n, rate, volume, crowdSrc_, b.p.x, b.p.z, vx, vz);
 }
 
-bool HdView::raining() const { return params.ultra && params.weather >= 1 && Renderer3D::gpu() && racing(); }
+bool HdView::raining() const { return params.ultra && (params.weather == 1 || params.weather == 2) && Renderer3D::gpu() && racing(); }
 
 void HdView::mixFireworks(int16_t *pcm, size_t n, int rate, double volume) {
   const unsigned w = fwEvW_.load(std::memory_order_acquire);
@@ -1055,7 +1055,8 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       else elev = 55 * std::cos(2 * PI * std::fmod(frame_ / 50.0 / 480.0, 1.0)) - 5;
     }
     r3d_.setSunElevation(elev); elevNow_ = elev;
-    r3d_.setRain(P.ultra && Renderer3D::gpu() && P.weather >= 1 ? 1.0 : 0.0);
+    r3d_.setRain(P.ultra && Renderer3D::gpu() && (P.weather == 1 || P.weather == 2) ? 1.0 : 0.0);
+    r3d_.setMist(P.ultra && Renderer3D::gpu() && P.weather == 3 ? 1.0 : 0.0, GROUND_RAW * HSCALE);
     // orage : éclairs au hasard (toutes les 6 à 20 s), double flash, tonnerre retardé selon la distance
     const bool storm = P.ultra && Renderer3D::gpu() && P.weather == 2;
     const double now = frame_ / 50.0;
@@ -1388,7 +1389,7 @@ void HdView::drawFireworks(const Camera &c, const Track &tr, double gy) {
 }
 
 void HdView::drawSkids() {
-  const double now = frame_ / 50.0, wet = params.weather >= 1;
+  const double now = frame_ / 50.0, wet = params.weather == 1 || params.weather == 2;
   for (const Skid &s : skids_) {
     const double f = std::clamp(1.0 - (now - s.born) / 40.0, 0.0, 1.0) * s.k;   // s'efface en 40 s
     if (f < 0.02) continue;
@@ -1408,53 +1409,76 @@ void HdView::drawSkids() {
 void HdView::drawGrass(const Camera &c, const Track &tr, double gy) {
   const int n = int(tr.secs.size());
   if (!n) return;
-  if (grassTrack_ != &tr || grassN_ != tr.secs.size()) {   // placement : grille irrégulière, jamais sur la route ni juste à côté
+  if (grassTrack_ != &tr || grassN_ != tr.secs.size()) {   // placement : grille irrégulière, loin de la route, des rampes et du décor
     grassTrack_ = &tr; grassN_ = tr.secs.size(); grass_.clear();
     double x0 = 1e18, x1 = -1e18, z0 = 1e18, z1 = -1e18;
-    std::vector<double> sg(size_t(n) * 5);   // segment du centre de la route : ax, az, bx, bz, demi-largeur
+    std::vector<double> sg(size_t(n) * 5);   // segment du centre de la route : ax, az, bx, bz, demi-largeur + marge
     for (int i = 0; i < n; i++) {
       const Section &A = tr.secs[i], &B = tr.secs[(i + 1) % n];
       double *g = &sg[size_t(i) * 5];
       g[0] = (A.lx + A.rx) / 2; g[1] = (A.lz + A.rz) / 2; g[2] = (B.lx + B.rx) / 2; g[3] = (B.lz + B.rz) / 2;
-      g[4] = 0.5 * std::max(std::hypot(A.lx - A.rx, A.lz - A.rz), std::hypot(B.lx - B.rx, B.lz - B.rz));
+      const double raised = std::max({A.ly, A.ry, B.ly, B.ry}) > GROUND_RAW + 20 ? 1.0 : 0.0;   // rampe : murs et talus plus larges
+      g[4] = 0.5 * std::max(std::hypot(A.lx - A.rx, A.lz - A.rz), std::hypot(B.lx - B.rx, B.lz - B.rz)) + 220 + 260 * raised;
       x0 = std::min(x0, g[0]); x1 = std::max(x1, g[0]); z0 = std::min(z0, g[1]); z1 = std::max(z1, g[1]);
     }
-    x0 -= 3500; x1 += 3500; z0 -= 3500; z1 += 3500;
+    // décor (tribunes, panneaux, arbres, parkings) : zones sans herbe
+    std::vector<std::array<double, 3>> keep;   // x, z, rayon
+    for (int t = 0; t < 8; t++)
+      if (&tracks_[t] == &tr) {
+        auto it = scenery_.find(t);
+        if (it == scenery_.end()) it = scenery_.emplace(t, buildScenery(tracks_[t], params.density)).first;
+        for (const SceneObj &o : it->second) {
+          const double r = std::max(o.len * 0.6, 0.0) + 160 + o.size * 90;
+          keep.push_back({o.x - o.fx * std::min(o.len * 0.4, 700.0), o.z - o.fz * std::min(o.len * 0.4, 700.0), r + std::min(o.len * 0.4, 700.0)});
+        }
+      }
+    x0 -= 4000; x1 += 4000; z0 -= 4000; z1 += 4000;
     uint32_t sd = 4242u + uint32_t(n) * 77u;
     auto rnd = [&] { sd = sd * 1664525u + 1013904223u; return float(sd >> 8) / 16777216.0f; };
-    const double step = 105;
+    const double step = 80;
     for (double z = z0; z < z1; z += step)
       for (double x = x0; x < x1; x += step) {
         const double px = x + (rnd() - 0.5) * step, pz = z + (rnd() - 0.5) * step;
+        const float ph = rnd() * 6.2832f, h = 0.7f + rnd() * 0.6f;
         bool ok = true;
         for (int i = 0; i < n && ok; i++) {
           const double *g = &sg[size_t(i) * 5];
           const double dx = g[2] - g[0], dz = g[3] - g[1], L2 = dx * dx + dz * dz;
           const double t = L2 > 1e-9 ? std::clamp(((px - g[0]) * dx + (pz - g[1]) * dz) / L2, 0.0, 1.0) : 0.0;
           const double ex = px - g[0] - dx * t, ez = pz - g[1] - dz * t;
-          if (ex * ex + ez * ez < (g[4] + 140) * (g[4] + 140)) ok = false;
+          if (ex * ex + ez * ez < g[4] * g[4]) ok = false;
         }
-        if (ok) grass_.push_back({float(px), float(pz), rnd() * 6.2832f, 0.6f + rnd() * 0.8f});
+        for (const auto &k : keep)
+          if (ok && (px - k[0]) * (px - k[0]) + (pz - k[1]) * (pz - k[1]) < k[2] * k[2]) ok = false;
+        if (ok) grass_.push_back({float(px), float(pz), ph, h});
       }
   }
-  const double T = frame_ / 50.0, fx = std::sin(c.yaw), fz = std::cos(c.yaw), R = 3600;
-  const double gust = 10 + 26 * std::min(1.0, wind_);   // la voiture rapide agite l'herbe
-  static const uint32_t COL[4] = {0xff3f8a2cu, 0xff4f9a34u, 0xff5ea83au, 0xff6f9e3cu};
+  const double T = frame_ / 50.0, fx = std::sin(c.yaw), fz = std::cos(c.yaw), R = 5200;
+  const double gust = 6 + 18 * std::min(1.0, wind_);   // la voiture rapide agite l'herbe
+  static const uint32_t COL[5] = {0xff3c7f2au, 0xff467f2eu, 0xff4f8e32u, 0xff5a9a36u, 0xff6a9c3au};
   for (const Tuft &t : grass_) {
     const double dx = t.x - c.pos.x, dz = t.z - c.pos.z, d2 = dx * dx + dz * dz;
     if (d2 > R * R) continue;
     const double d = std::sqrt(d2);
-    if (dx * fx + dz * fz < -0.15 * d - 200) continue;   // derrière la caméra
-    const double k = 1.0 - std::max(0.0, (d - R * 0.7) / (R * 0.3));   // pousse en s'éloignant (pas de bord net)
-    const double h = 105 * t.h * k;
-    if (h < 4) continue;
-    const double sw = std::sin(T * 2.1 + t.ph + t.x * 0.0021 + t.z * 0.0013) * gust * t.h * k;
-    for (int b = 0; b < 5; b++) {
-      const double a = t.ph + b * 1.2566, ca = std::cos(a), sa = std::sin(a), w = 13 + 2 * b;
-      const double lean = sw + (b - 2) * 16 * k;
-      Vec3 q[3] = {{t.x - ca * w, gy, t.z - sa * w}, {t.x + ca * w, gy, t.z + sa * w},
-                   {t.x + sa * lean + fz * sw * 0.3, gy + h * (0.7 + 0.08 * b), t.z - ca * lean + fx * sw * 0.3}};
-      r3d_.poly(q, 3, COL[(int(t.ph * 3) + b) & 3]);
+    if (dx * fx + dz * fz < -0.2 * d - 300) continue;   // derrière la caméra
+    // au loin, de moins en moins de touffes (tirage fixe par touffe) : pas de bord visible, pas d'apparition brutale
+    const double u = d / R, dens = u < 0.35 ? 1.0 : std::pow(1.0 - (u - 0.35) / 0.65, 2.0);
+    const double q = std::fmod(t.ph * 7.31 + t.h * 3.7, 1.0);
+    if (q > dens) continue;
+    const double grow = std::clamp((dens - q) / 0.15, 0.0, 1.0);   // pousse doucement en entrant dans la zone
+    const double h = 125 * t.h * grow * (1.0 - 0.35 * u);
+    if (h < 6) continue;
+    const double sw = std::sin(T * 1.9 + t.ph + t.x * 0.0021 + t.z * 0.0013) * gust * t.h;
+    const int nb = d < 1800 ? 7 : 4;   // moins de brins au loin
+    for (int b = 0; b < nb; b++) {
+      const double a = t.ph + b * 2.39996, ca = std::cos(a), sa = std::sin(a);
+      const double ox = ca * (8 + 5 * b), oz = sa * (8 + 5 * b);   // brins éparpillés autour de la touffe
+      const double w = 3.2 + 0.6 * (b & 1), hb = h * (0.65 + 0.07 * b);
+      const double lean = sw * (0.7 + 0.1 * b) + 18 * std::sin(a * 3.0), bx = t.x + ox, bz = t.z + oz;
+      const double px = -sa, pz = ca;   // largeur du brin
+      Vec3 q3[3] = {{bx - px * w, gy, bz - pz * w}, {bx + px * w, gy, bz + pz * w},
+                    {bx + ca * lean * 0.6 + fz * sw * 0.25, gy + hb, bz + sa * lean * 0.6 - fx * sw * 0.25}};
+      r3d_.poly(q3, 3, COL[(int(t.ph * 5) + b) % 5]);
     }
   }
 }
@@ -2008,7 +2032,7 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
         if (params.particles && opp.valid && T - sn.t < 30)
           spawnImpact({opp.x, opp.yRaw * params.hScale + 8, opp.z}, sn.oppImpact, opp.fwd);
       }
-    if (params.particles && params.ultra && params.weather >= 1 && Renderer3D::gpu()) {   // gerbes d'eau sous la pluie
+    if (params.particles && params.ultra && (params.weather == 1 || params.weather == 2) && Renderer3D::gpu()) {   // gerbes d'eau sous la pluie
       if (opp.valid && sprayOpp_.valid && oppAir_ < 40) {
         const double sp = std::hypot(opp.x - sprayOpp_.x, opp.z - sprayOpp_.z) / std::max(dt, 1e-3);
         if (sp < 200) spawnSpray({opp.x, opp.yRaw * params.hScale, opp.z}, opp.fwd, opp.right, sp, dt, true);
@@ -2045,7 +2069,7 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
         if (ownImpact_ > 0) skidLand_ = 12;   // réception : gomme écrasée sur quelques trames
         if (skidLand_ > 0 && ground) { k = std::max(k, 0.9); skidLand_ -= dt; }
         // temps sec : poussière hors piste (et à la réception sur l'herbe), fumée des pneus qui dérapent sur la route
-        if (params.particles && params.weather == 0 && ground) {
+        if (params.particles && (params.weather == 0 || params.weather == 3) && ground) {
           auto rnd = [&] { partSeed_ = partSeed_ * 1103515245u + 12345u; return double((partSeed_ >> 8) & 0xffff) / 65535.0; };
           const double sp = std::hypot(own.x - skidPos_.x, own.z - skidPos_.z) / dt;
           const Vec3 back{-sy, 0, -cy};
