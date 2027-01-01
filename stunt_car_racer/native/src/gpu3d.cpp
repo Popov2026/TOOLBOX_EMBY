@@ -206,6 +206,29 @@ float sunShadow(vec3 w) {
   vec2 e = min(uv, 1.0 - uv);
   return s / 9.0 * clamp(min(e.x, e.y) * 12.0, 0.0, 1.0);
 }
+uniform vec3 uCloudSh;   // ombre des nuages au sol : temps du ciel, pluie, orage (0 : aucune)
+float chash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float cnoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(chash(i), chash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(chash(i + vec3(0.0, 1.0, 0.0)), chash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+             mix(mix(chash(i + vec3(0.0, 0.0, 1.0)), chash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(chash(i + vec3(0.0, 1.0, 1.0)), chash(i + vec3(1.0)), f.x), f.y), f.z);
+}
+// même couche que les nuages du ciel, vue depuis le sol dans la direction du soleil : 0 (soleil) à 1 (ombre)
+float cloudShadow(vec3 w, vec3 sunDir) {
+  float dist = length(w - uCamPos);
+  if (uCloudSh.x <= 0.0 || sunDir.y < 0.05 || dist > 60000.0) return 0.0;   // décor lointain : coordonnées trop grandes
+  vec3 sd = normalize(sunDir);
+  float cov = 0.56 - 0.26 * uCloudSh.y - 0.1 * uCloudSh.z, acc = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float y = 8300.0 + float(i) * 1400.0, h = (y - 7500.0) / 5000.0;
+    vec3 p = w + sd * ((y - w.y) / sd.y);
+    vec3 q = p / 3400.0 + vec3(uCloudSh.x * 0.045, 0.0, uCloudSh.x * 0.02);
+    float n = cnoise(q) * 0.56 + cnoise(q * 2.03 + 11.0) * 0.27 + 0.085;
+    acc += clamp((n - cov) * 5.0, 0.0, 1.0) * smoothstep(0.0, 0.12, h) * smoothstep(1.0, 0.45, h);
+  }
+  return (1.0 - exp(-acc * 1.6)) * (1.0 - smoothstep(30000.0, 60000.0, dist));
+}
 void main() {
   gl_FragDepth = clamp(-log2(max(gl_FragCoord.w, 1e-30)) / 48.0, 0.0, 1.0);
   vec3 v = normalize(vRel);
@@ -215,6 +238,7 @@ void main() {
   vec3 root = vec3(0.10, 0.20, 0.05), tip = vec3(0.45, 0.62, 0.20);
   vec3 alb = mix(root, tip, smoothstep(0.0, 1.0, vT)) * vTint;
   float sh = uShadowOn != 0 ? 1.0 - uShadowK * 1.6 * sunShadow(uCamPos + vRel) : 1.0;
+  sh *= 1.0 - min(0.9, uShadowK * 1.9) * cloudShadow(uCamPos + vRel, uSunDirP);
   float day = clamp(uAmb.g * 1.25 - 0.1, 0.0, 1.0);
   float diff = max(dot(n, sun), 0.0);
   float trans = pow(max(dot(v, sun), 0.0), 3.0) * vT * 0.9;            // contre-jour : la lumière traverse la pointe
@@ -439,6 +463,29 @@ vec3 shade(int kind, vec3 color, vec3 p, float foot) {
   return clamp(color * k, 0.0, 1.0);
 }
 
+uniform vec3 uCloudSh;   // ombre des nuages au sol : temps du ciel, pluie, orage (0 : aucune)
+float chash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float cnoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(chash(i), chash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(chash(i + vec3(0.0, 1.0, 0.0)), chash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+             mix(mix(chash(i + vec3(0.0, 0.0, 1.0)), chash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(chash(i + vec3(0.0, 1.0, 1.0)), chash(i + vec3(1.0)), f.x), f.y), f.z);
+}
+// même couche que les nuages du ciel, vue depuis le sol dans la direction du soleil : 0 (soleil) à 1 (ombre)
+float cloudShadow(vec3 w, vec3 sunDir) {
+  float dist = length(w - uCamPos);
+  if (uCloudSh.x <= 0.0 || sunDir.y < 0.05 || dist > 60000.0) return 0.0;   // décor lointain : coordonnées trop grandes
+  vec3 sd = normalize(sunDir);
+  float cov = 0.56 - 0.26 * uCloudSh.y - 0.1 * uCloudSh.z, acc = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float y = 8300.0 + float(i) * 1400.0, h = (y - 7500.0) / 5000.0;
+    vec3 p = w + sd * ((y - w.y) / sd.y);
+    vec3 q = p / 3400.0 + vec3(uCloudSh.x * 0.045, 0.0, uCloudSh.x * 0.02);
+    float n = cnoise(q) * 0.56 + cnoise(q * 2.03 + 11.0) * 0.27 + 0.085;
+    acc += clamp((n - cov) * 5.0, 0.0, 1.0) * smoothstep(0.0, 0.12, h) * smoothstep(1.0, 0.45, h);
+  }
+  return (1.0 - exp(-acc * 1.6)) * (1.0 - smoothstep(30000.0, 60000.0, dist));
+}
 void main() {
   float invz = vMisc.x >= 0.0 ? vMisc.x : gl_FragCoord.w;
   float depth = clamp(-log2(max(invz, 1e-30)) / 48.0, 0.0, 1.0);
@@ -463,6 +510,7 @@ void main() {
     else c *= 1.0 - 0.12 * uRain;
   }
   if (uShadowOn != 0 && uTrans < 0.5) c *= 1.0 - uShadowK * sunShadow(uCamPos + vRel);
+  if (uTrans < 0.5 && vColor.a < 1.5) c *= 1.0 - uShadowK * 1.25 * cloudShadow(uCamPos + vRel, uSunDirP);   // nuages qui passent
   if (vColor.a < 1.5) {   // pas les surfaces lumineuses (projecteurs, écrans)
     vec3 light = uAmb;
     if (uLightK > 0.0) {
@@ -1456,6 +1504,8 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   }
   const float shadowK = float(0.45 * smooth(2, 14, elevD) * (1 - 0.8 * r.rain_) * (1 - 0.6 * r.mist_));
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uShadowK"), shadowK);
+  const float cloudSh[3] = {r.post_ ? float(std::max(1e-3, r.skyT_)) : 0.f, float(r.rain_), r.storm_ ? 1.f : 0.f};
+  p_glUniform3f(p_glGetUniformLocation(progPoly_, "uCloudSh"), cloudSh[0], cloudSh[1], cloudSh[2]);
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uFogMax"), r.fog_ ? float(r.fogMax_) : 0.f);
   for (int t = 0; t < 4; t++) { p_glActiveTexture(K_TEX0 + GLenum(t)); glBindTexture(GL_TEXTURE_2D, tex_[t]); }
   const GLint uTrans = p_glGetUniformLocation(progPoly_, "uTrans");
@@ -1551,6 +1601,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform4f(p_glGetUniformLocation(pg, "uFog"), fogRGB_[0], fogRGB_[1], fogRGB_[2], float(r.fogD_ * (1 - 0.45 * r.rain_)));
     p_glUniform1f(p_glGetUniformLocation(pg, "uFogMax"), r.fog_ ? float(r.fogMax_) : 0.f);
     p_glUniform1f(p_glGetUniformLocation(pg, "uShadowK"), shadowK);
+    p_glUniform3f(p_glGetUniformLocation(pg, "uCloudSh"), cloudSh[0], cloudSh[1], cloudSh[2]);
     p_glUniform1i(p_glGetUniformLocation(pg, "uNLights"), nLight_);
     if (nLight_) p_glUniform4fv(p_glGetUniformLocation(pg, "uLights"), nLight_, lightV_);
     p_glUniform1f(p_glGetUniformLocation(pg, "uLightK"), float(1 - day));
