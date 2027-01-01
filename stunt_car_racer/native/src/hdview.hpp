@@ -181,6 +181,7 @@ class HdView {
   int ownDamage_ = -1, ownImpact_ = 0;   // dégâts de la voiture du joueur ($10939-$1093B) : nouveaux chocs
   uint32_t partSeed_ = 12345;
   void spawnImpact(const Vec3 &at, int strength, const Vec3 &dir);
+  void spawnPuff(const Vec3 &at, const Vec3 &v, int kind, double size);   // poussière (4) ou fumée de pneus (5)
   // gerbes d'eau des roues sous la pluie (avant : direction de la voiture, droite, vitesse en unités par trame)
   void spawnSpray(const Vec3 &center, const Vec3 &fwd, const Vec3 &right, double speed, double dt, bool rearOnly);
   OppPose sprayOpp_; Vec3 sprayOwn_{0, 0, 0}; bool sprayOwnOk_ = false;

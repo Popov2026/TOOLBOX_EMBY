@@ -1651,10 +1651,18 @@ void HdView::spawnSpray(const Vec3 &c, const Vec3 &f, const Vec3 &r, double spee
   if (particles_.size() > 900) particles_.erase(particles_.begin(), particles_.begin() + long(particles_.size() - 900));
 }
 
+void HdView::spawnPuff(const Vec3 &at, const Vec3 &v, int kind, double size) {
+  const float life = kind == 4 ? 60.f : 45.f;
+  particles_.push_back({at, v, life, life, float(size), kind});
+  if (particles_.size() > 900) particles_.erase(particles_.begin(), particles_.begin() + long(particles_.size() - 900));
+}
+
 void HdView::stepParticles(double dt) {
   for (auto &q : particles_) {
     q.p.x += q.v.x * dt; q.p.y += q.v.y * dt; q.p.z += q.v.z * dt;
     if (q.kind == 0) { q.v.y -= 0.9 * dt; q.v.x *= std::pow(0.97, dt); q.v.z *= std::pow(0.97, dt); }
+    else if (q.kind == 4) { q.v.y -= 0.03 * dt; q.v.x *= std::pow(0.92, dt); q.v.z *= std::pow(0.92, dt); q.v.y *= std::pow(0.95, dt); q.size += float(1.5 * dt); }
+    else if (q.kind == 5) { q.v.x *= std::pow(0.93, dt); q.v.z *= std::pow(0.93, dt); q.v.y = q.v.y * std::pow(0.97, dt) + 0.02 * dt; q.size += float(0.9 * dt); }
     else if (q.kind == 2) { q.v.y -= 0.14 * dt; q.v.x *= std::pow(0.9, dt); q.v.z *= std::pow(0.9, dt); q.size += float(0.55 * dt); }
     else { q.v.x *= std::pow(0.96, dt); q.v.z *= std::pow(0.96, dt); q.v.y *= std::pow(0.985, dt); q.size += float(0.5 * dt); }
     q.life -= float(dt);
@@ -1676,7 +1684,7 @@ void HdView::drawParticles(const Camera &c) {
     } else {   // fumée : carré face à la caméra, gris, de plus en plus pâle
       // près de la caméra : de plus en plus transparente (pas de voile sur tout l'écran)
       const double dx = q.p.x - c.pos.x, dy = q.p.y - c.pos.y, dz = q.p.z - c.pos.z, dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-      const float near = q.kind == 2 ? float(std::clamp((dist - 150) / 300, 0.0, 1.0)) : float(std::clamp((dist - 80) / 220, 0.0, 1.0));
+      const float near = q.kind >= 2 ? float(std::clamp((dist - 150) / 300, 0.0, 1.0)) : float(std::clamp((dist - 80) / 220, 0.0, 1.0));
       if (near <= 0) continue;
       double w = q.size;
       Vec3 s[8];   // bouffée : octogone face à la caméra
@@ -1685,6 +1693,8 @@ void HdView::drawParticles(const Camera &c) {
         s[i] = {q.p.x + R.x * cx, q.p.y + cy, q.p.z + R.z * cx};
       }
       if (q.kind == 2) r3d_.polyAlpha(s, 8, 0xffe8ecf0u, 0.30f * f * std::min(1.f, (1 - f) * 8) * near);   // bruine d'eau
+      else if (q.kind == 4) r3d_.polyAlpha(s, 8, 0xffc4ac80u, 0.45f * f * std::min(1.f, (1 - f) * 6) * near);   // poussière
+      else if (q.kind == 5) r3d_.polyAlpha(s, 8, 0xffe6e6e8u, 0.30f * f * std::min(1.f, (1 - f) * 6) * near);   // fumée de pneus
       else r3d_.polyAlpha(s, 8, 0xff9a9a9au, 0.45f * f * near);
     }
   }
@@ -2016,10 +2026,13 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
       const Vec3 own{p.x, p.y * params.hScale / 0.5, p.z};
       const double sy = std::sin(p.yaw), cy = std::cos(p.yaw);
       Vec3 L{own.x - sy * 95 - cy * 62, 0, own.z - cy * 95 + sy * 62}, R{own.x - sy * 95 + cy * 62, 0, own.z - cy * 95 - sy * 62};
+      int onRoad = 0;
       for (Vec3 *w : {&L, &R}) {   // posée sur la route (ou sur le sol à côté), juste au-dessus pour rester visible
         double yr = 0;
         const double g = GROUND_RAW * params.hScale;
-        w->y = (surfaceRaw(tracks_[track & 7], w->x, w->z, p.y * 2, yr) ? std::max(g, yr * params.hScale) : g) + 1.5;
+        const bool on = surfaceRaw(tracks_[track & 7], w->x, w->z, p.y * 2, yr) && yr * params.hScale > g - 40;
+        onRoad += on;
+        w->y = (on ? std::max(g, yr * params.hScale) : g) + 1.5;
       }
       double k = 0;
       if (skidOk_) {
@@ -2031,6 +2044,24 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
         }
         if (ownImpact_ > 0) skidLand_ = 12;   // réception : gomme écrasée sur quelques trames
         if (skidLand_ > 0 && ground) { k = std::max(k, 0.9); skidLand_ -= dt; }
+        // temps sec : poussière hors piste (et à la réception sur l'herbe), fumée des pneus qui dérapent sur la route
+        if (params.particles && params.weather == 0 && ground) {
+          auto rnd = [&] { partSeed_ = partSeed_ * 1103515245u + 12345u; return double((partSeed_ >> 8) & 0xffff) / 65535.0; };
+          const double sp = std::hypot(own.x - skidPos_.x, own.z - skidPos_.z) / dt;
+          const Vec3 back{-sy, 0, -cy};
+          for (const Vec3 *w : {&L, &R}) {
+            double n = 0; int kind = 4; double size = 30;
+            if (onRoad == 0 && sp > 8 && sp < 200) n = std::clamp((sp - 8) / 40.0, 0.0, 1.0) * 1.3 * dt;
+            if (onRoad == 0 && ownImpact_ > 0) n += 10;
+            if (onRoad > 0 && k > 0.3) { n = k * 1.1 * dt; kind = 5; size = 14; }
+            for (; n > 0; n -= 1) {
+              if (n < 1 && rnd() > n) break;
+              const double bk = sp * (0.15 + 0.15 * rnd());
+              spawnPuff({w->x + (rnd() - 0.5) * 30, w->y + 6, w->z + (rnd() - 0.5) * 30},
+                        {back.x * bk + (rnd() - 0.5) * 3, 0.5 + rnd() * (kind == 4 ? 1.6 : 0.9), back.z * bk + (rnd() - 0.5) * 3}, kind, size + rnd() * 10);
+            }
+          }
+        }
         const double jump = std::hypot(L.x - skidL_.x, L.z - skidL_.z);
         if (k > 0.05 && jump < 400) skids_.push_back({skidL_, L, skidR_, R, float(frame_ / 50.0), float(k)});
         while (skids_.size() > 1500 || (!skids_.empty() && frame_ / 50.0 - skids_.front().born > 40)) skids_.pop_front();
