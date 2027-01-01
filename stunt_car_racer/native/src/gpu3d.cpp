@@ -146,7 +146,8 @@ void main() {
   float m = (muv.x < 0.0 || muv.y < 0.0 || muv.x > 1.0 || muv.y > 1.0) ? 1.0 : textureLod(uMask, muv, 0.0).r;
   float dens = m * (1.0 - smoothstep(uRadius * 0.4, uRadius, d));   // au loin : de moins en moins de brins
   vec3 fwd = uMt * vec3(0.0, 0.0, 1.0);
-  if (dens <= r4 || d < 110.0 || dot(vec3(rel.x, uGround - uCamPos.y, rel.y), fwd) < -300.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (dens <= r4 || d < 110.0 || r2 < 0.75 * uSnowV ||   // neige : les trois quarts des brins enfouis
+       dot(vec3(rel.x, uGround - uCamPos.y, rel.y), fwd) < -300.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float grow = clamp((dens - r4) / 0.25, 0.0, 1.0);   // pousse en douceur à l'entrée de la zone
   float H = (16.0 + 30.0 * r3 * r3) * (0.6 + 0.4 * m) * grow * smoothstep(110.0, 260.0, d) * (1.0 - 0.55 * uSnowV);   // couchée sous la voiture, à moitié enfouie sous la neige
   float ang = r1 * 6.2831853 + r2 * 2.0;

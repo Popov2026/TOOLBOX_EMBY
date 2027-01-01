@@ -1468,6 +1468,7 @@ void HdView::drawFireworks(const Camera &c, const Track &tr, double gy) {
 
 void HdView::drawSkids() {
   const double now = frame_ / 50.0, wet = params.weather == 1 || params.weather == 2;
+  const bool snow = params.weather == 4;
   for (const Skid &s : skids_) {
     const double f = std::clamp(1.0 - (now - s.born) / 40.0, 0.0, 1.0) * s.k;   // s'efface en 40 s
     if (f < 0.02) continue;
@@ -1478,7 +1479,15 @@ void HdView::drawSkids() {
       dx /= l; dz /= l;
       const double hw = 13;
       Vec3 q[4] = {{a.x - dz * hw, a.y, a.z + dx * hw}, {a.x + dz * hw, a.y, a.z - dx * hw}, {b.x + dz * hw, b.y, b.z - dx * hw}, {b.x - dz * hw, b.y, b.z + dx * hw}};
-      if (wet) r3d_.polyAlpha(q, 4, 0xff8a929cu, float(0.22 * f));   // eau chassée : trace plus claire
+      if (snow) {   // sillon creusé gris-bleu, bourrelets de neige repoussée de chaque côté
+        r3d_.polyAlpha(q, 4, 0xff6f7a8cu, float(0.55 * f));
+        for (int sd = -1; sd <= 1; sd += 2) {
+          const double i0 = hw * sd, i1 = (hw + 7) * sd;
+          Vec3 m[4] = {{a.x - dz * i0, a.y + 0.5, a.z + dx * i0}, {a.x - dz * i1, a.y + 0.5, a.z + dx * i1}, {b.x - dz * i1, b.y + 0.5, b.z + dx * i1}, {b.x - dz * i0, b.y + 0.5, b.z + dx * i0}};
+          r3d_.polyAlpha(m, 4, 0xfff6f8fcu, float(0.6 * f));
+        }
+      }
+      else if (wet) r3d_.polyAlpha(q, 4, 0xff8a929cu, float(0.22 * f));   // eau chassée : trace plus claire
       else r3d_.polyAlpha(q, 4, 0xff0c0c0eu, float(0.5 * f));
     }
   }
@@ -2159,6 +2168,17 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
           }
         }
         const double jump = std::hypot(L.x - skidL_.x, L.z - skidL_.z);
+        const bool snowTrack = params.weather == 4 && params.ultra && ground && jump > 1.5;   // neige : sillons permanents
+        if (snowTrack) {
+          k = std::max(k, 0.7);
+          if (params.particles) {   // fine poudre soulevée par les roues
+            auto rnd = [&] { partSeed_ = partSeed_ * 1103515245u + 12345u; return double((partSeed_ >> 8) & 0xffff) / 65535.0; };
+            const double sp = jump / dt;
+            for (const Vec3 *w : {&L, &R})
+              if (sp > 10 && rnd() < std::min(1.0, sp / 60.0) * 0.5 * dt)
+                spawnPuff({w->x + (rnd() - 0.5) * 20, w->y + 4, w->z + (rnd() - 0.5) * 20}, {-sy * sp * 0.1 + (rnd() - 0.5) * 2, 0.6 + rnd() * 0.8, -cy * sp * 0.1 + (rnd() - 0.5) * 2}, 5, 12 + rnd() * 8);
+          }
+        }
         if (k > 0.05 && jump < 400) skids_.push_back({skidL_, L, skidR_, R, float(frame_ / 50.0), float(k)});
         while (skids_.size() > 1500 || (!skids_.empty() && frame_ / 50.0 - skids_.front().born > 40)) skids_.pop_front();
       }
