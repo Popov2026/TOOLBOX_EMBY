@@ -861,6 +861,7 @@ uniform vec4 uLightsP[32];
 uniform float uScatK;
 uniform float uFlareK;
 uniform vec3 uMist;      // brouillard au sol : force, niveau du sol, épaisseur (hauteur d'échelle)
+uniform float uBeam;     // faisceaux des phares dans l'air humide (nuit : pluie, brouillard, neige)
 uniform float uSnow;     // neige : flocons qui tombent
 uniform float uHeat;     // mirage de chaleur sur le bitume (soleil, temps sec)
 uniform vec3 uFx;        // vitesse (0 à 1), choc (0 à 1), chaleur du turbo (0 à 1)   // reflets d'objectif (à partir des parties claires floutées)
@@ -1023,9 +1024,36 @@ vec3 visorSnow(vec2 uv, out float starM) {
   }
   return vec3(off, frost);
 }
+// phares : deux cônes partant de l'avant de la voiture ; lumière diffusée intégrée le long du regard
+// (arrêtée par le décor), chaque point pondéré par l'ouverture du cône et la distance au phare
+float headBeams(vec2 s) {
+  float z = zAt(s);
+  vec3 cr = camAt(s, min(z, 1e5));
+  float T = min(length(cr), 6500.0);
+  vec3 d = normalize(uMt * cr);
+  vec3 fwd = normalize(uMt * vec3(0.0, 0.0, 1.0)), rgt = normalize(uMt * vec3(1.0, 0.0, 0.0)), up = normalize(uMt * vec3(0.0, 1.0, 0.0));
+  vec3 aim = normalize(fwd - up * 0.06);   // légèrement plongeants
+  float acc = 0.0;
+  const int N = 20;
+  float dt = T / float(N), t = dt * hash1(dot(s, vec2(1.0, 113.0)) + uT);
+  for (int i = 0; i < N; i++) {
+    vec3 p = uCamPos + d * t;
+    for (int k = -1; k <= 1; k += 2) {
+      vec3 o = uCamPos + fwd * 230.0 + rgt * (70.0 * float(k)) - up * 75.0;
+      vec3 v = p - o;
+      float L = length(v);
+      float ca = dot(v, aim) / max(L, 1.0);
+      float cone = smoothstep(0.93, 0.965, ca) * (0.5 + 0.5 * smoothstep(0.965, 0.995, ca));   // bord net, cœur plus dense
+      acc += cone / (1.0 + L * L / (1100.0 * 1100.0)) * dt;
+    }
+    t += dt;
+  }
+  return acc * 0.0006;
+}
 void main() {
   vec2 s = gl_FragCoord.xy;
   vec3 c = texture(uImg, vUv).rgb;
+  float beam = uBeam > 0.0 ? headBeams(s) * uBeam : 0.0;
   if (uFx.z > 0.01) {   // turbo : l'air chaud tremble dans le bas de l'image, devant les échappements
     float y = 1.0 - vUv.y;   // 0 en haut, 1 en bas
     float k = uFx.z * smoothstep(0.45, 0.85, y);
@@ -1138,7 +1166,7 @@ void main() {
       float rad = (0.05 + 0.05 * fract(h * 9.7)) * (1.0 + (3.0 - fl) * 0.18);
       float d = length((f - ctr) * vec2(1.0, 0.85 + 0.3 * uFx.x));
       float a = smoothstep(rad, rad * (l == 0 ? 0.2 : 0.55), d) * (l == 0 ? 0.55 : 0.85 - fl * 0.12);
-      c = mix(c, vec3(0.95, 0.96, 1.0) * (0.35 + 0.65 * clamp(uFogC.g * 1.2, 0.0, 1.0)), a * uSnow);
+      c = mix(c, vec3(0.95, 0.96, 1.0) * (0.35 + 0.65 * clamp(uFogC.g * 1.2, 0.0, 1.0) + beam * 3.0), a * uSnow);   // éclairés dans les phares
     }
   }
   if (frostM > 0.001 || starM > 0.001) {   // givre blanc bleuté, éclairé par la scène
@@ -1197,6 +1225,7 @@ void main() {
     vec3 g = vec3(1.0, 0.86, 0.62) * min(acc * 26.0 * uScatK, 0.45);
     c += g * (1.0 - c * 0.6);   // sans brûler les parties déjà claires
   }
+  if (beam > 0.001) c += vec3(1.0, 0.95, 0.84) * min(beam, 0.6) * (1.0 - c * 0.5);   // faisceaux des phares
   if (uSunS.z > 0.0) {   // rayons de soleil : le ciel visible, étiré vers le soleil (masqué par le décor)
     vec2 dv = (uSunS.xy - s) / 36.0;
     vec2 q = s + dv * hash1(dot(s, vec2(1.0, 57.0)));
@@ -1827,6 +1856,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uBloomK"), 0.4f);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uRain"), float(r.rain_));
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uSnow"), float(r.snow_));
+    p_glUniform1f(p_glGetUniformLocation(progPost_, "uBeam"), float((1 - day) * std::min(0.8, 0.1 + 0.5 * r.rain_ + 0.42 * r.mist_ + 0.7 * r.snow_)));
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uT"), float(r.skyT_));
     p_glUniform3f(p_glGetUniformLocation(progPost_, "uFogC"), fogRGB_[0], fogRGB_[1], fogRGB_[2]);
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uAoK"), 0.7f);
