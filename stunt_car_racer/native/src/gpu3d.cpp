@@ -972,6 +972,56 @@ vec3 drops(vec2 uv) {
   }
   return res;
 }
+float vn2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash1(dot(i, vec2(1.0, 157.0))), b = hash1(dot(i + vec2(1.0, 0.0), vec2(1.0, 157.0)));
+  float c = hash1(dot(i + vec2(0.0, 1.0), vec2(1.0, 157.0))), d = hash1(dot(i + vec2(1.0), vec2(1.0, 157.0)));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// neige sur la visière : givre qui gagne les bords de la vitre (cristaux en arêtes), flocons posés en
+// étoiles à six branches qui fondent en gouttelettes ; renvoie le décalage de lecture (xy) et le givre (z)
+vec3 visorSnow(vec2 uv, out float starM) {
+  starM = 0.0;
+  vec2 asp = vec2(uSize.x / uSize.y, 1.0);
+  // ouverture de la vitre (le cockpit recouvre le reste)
+  float ex = min(uv.x - 0.075, 0.925 - uv.x) * asp.x, ey = min(uv.y - 0.035, 0.62 - uv.y);   // y = 0 en haut de l'image
+  float e = min(ex, ey);
+  vec2 q = uv * asp;
+  float n = vn2(q * 7.0) * 0.5 + vn2(q * 15.0) * 0.3 + vn2(q * 33.0) * 0.2;
+  float reach = 0.035 + 0.075 * n;
+  float frost = smoothstep(reach, reach * 0.35, e);
+  // arêtes des cristaux : bruit « en crête » à plusieurs échelles
+  float rdg = 0.0, amp = 0.55;
+  vec2 p = q * 22.0;
+  for (int i = 0; i < 4; i++) {
+    rdg += (1.0 - abs(2.0 * vn2(p) - 1.0)) * amp;
+    p = mat2(1.6, 1.2, -1.2, 1.6) * p; amp *= 0.55;
+  }
+  frost *= 0.55 + 0.45 * smoothstep(0.55, 0.95, rdg);
+  vec2 off = (vec2(vn2(q * 40.0), vn2(q * 40.0 + 7.0)) - 0.5) * 0.012 * frost;
+  // flocons posés : une cellule sur deux, cycle de 7 s (étoile 2 s, puis goutte qui s'efface)
+  vec2 g = q * vec2(9.0, 9.0);
+  vec2 id = floor(g), f = fract(g) - 0.5;
+  float h = hash1(dot(id, vec2(13.7, 71.3)));
+  if (h > 0.45 && e > 0.0) {
+    float tau = fract(uT / 7.0 + h * 5.3);
+    vec2 ctr = (vec2(hash1(h * 31.0), hash1(h * 57.0)) - 0.5) * 0.5;
+    vec2 d = f - ctr;
+    float r = length(d), th = atan(d.y, d.x) + h * 6.2831;
+    float rad = 0.1 + 0.08 * hash1(h * 9.0);
+    if (tau < 0.3) {   // étoile à six branches et petites barbes
+      float arm = abs(sin(3.0 * th)) * r;
+      float barb = abs(sin(3.0 * th + 0.5)) * r;
+      float sm = smoothstep(0.012, 0.0, arm) + 0.6 * smoothstep(0.01, 0.0, barb) * step(0.45 * rad, r);
+      starM = clamp(sm, 0.0, 1.0) * smoothstep(rad, rad * 0.8, r) * (1.0 - smoothstep(0.2, 0.3, tau));
+    } else {           // goutte de fonte : loupe inversée qui rétrécit
+      float dr = rad * 0.6 * (1.0 - (tau - 0.3) / 0.7);
+      if (r < dr) off += d / max(dr, 1e-3) * 0.02 * smoothstep(dr, dr * 0.6, r) / 9.0 * 4.0;
+    }
+  }
+  return vec3(off, frost);
+}
 void main() {
   vec2 s = gl_FragCoord.xy;
   vec3 c = texture(uImg, vUv).rgb;
@@ -984,6 +1034,16 @@ void main() {
   if (uFx.y > 0.01) {   // choc : couleurs dédoublées vers les bords
     vec2 q = (vUv - 0.5) * 0.012 * uFx.y;
     c = vec3(texture(uImg, vUv + q).r, c.g, texture(uImg, vUv - q).b);
+  }
+  float frostM = 0.0, starM = 0.0;
+  if (uSnow > 0.0) {   // givre et flocons sur la visière
+    vec3 vs = visorSnow(vUv, starM);
+    frostM = vs.z * uSnow;
+    if (frostM > 0.001 || dot(vs.xy, vs.xy) > 0.0) {
+      vec2 u = vUv + vs.xy;
+      vec3 bl = (texture(uImg, u + vec2(0.004, 0.0)).rgb + texture(uImg, u - vec2(0.004, 0.0)).rgb + texture(uImg, u + vec2(0.0, 0.006)).rgb + texture(uImg, u - vec2(0.0, 0.006)).rgb) * 0.25;
+      c = mix(texture(uImg, u).rgb, bl, clamp(frostM * 1.5, 0.0, 1.0));
+    }
   }
   float dropM = 0.0;
   if (uRain > 0.0) {
@@ -1079,6 +1139,11 @@ void main() {
       float a = smoothstep(rad, rad * (l == 0 ? 0.2 : 0.55), d) * (l == 0 ? 0.55 : 0.85 - fl * 0.12);
       c = mix(c, vec3(0.95, 0.96, 1.0) * (0.35 + 0.65 * clamp(uFogC.g * 1.2, 0.0, 1.0)), a * uSnow);
     }
+  }
+  if (frostM > 0.001 || starM > 0.001) {   // givre blanc bleuté, éclairé par la scène
+    float lum = clamp(uFogC.g * 1.15, 0.15, 1.0);
+    c = mix(c, vec3(0.86, 0.92, 1.0) * (0.45 + 0.55 * lum), clamp(frostM * 0.85, 0.0, 0.85));
+    c = mix(c, vec3(0.96, 0.98, 1.0) * (0.5 + 0.5 * lum), starM * uSnow * 0.9);
   }
   c += texture(uBloom, vUv).rgb * uBloomK;
   if (uFlareK > 0.0) {   // reflets d'objectif : images fantômes en face des sources claires, anneau, irisation

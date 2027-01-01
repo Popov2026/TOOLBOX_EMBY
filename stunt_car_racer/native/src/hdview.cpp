@@ -285,6 +285,35 @@ void HdView::mixCrowd(int16_t *pcm, size_t n, int rate, double volume) {
   crowd_.mix(pcm, n, rate, volume, crowdSrc_, b.p.x, b.p.z, vx, vz);
 }
 
+bool HdView::snowing() const { return params.ultra && params.weather == 4 && Renderer3D::gpu() && racing(); }
+// vent de neige : bruit filtré par deux résonances dont la hauteur suit les rafales (hurlement sourd),
+// plus fort et plus aigu avec la vitesse
+void HdView::mixWind(int16_t *pcm, size_t n, int rate, double volume) {
+  const double target = snowing() ? 1.0 : 0.0;
+  if (target == 0 && windGain_ < 1e-4) { windGain_ = 0; return; }
+  auto rnd = [&] { windSeed_ = windSeed_ * 1664525u + 1013904223u; return double(int32_t(windSeed_)) / 2147483648.0; };
+  const double sp = std::clamp(wind_, 0.0, 1.0);
+  for (size_t i = 0; i < n; i++) {
+    windGain_ += (target - windGain_) * 0.00004;
+    if ((i & 255) == 0) {   // rafales : marche aléatoire lente
+      if (std::fabs(windGust_ - windGustT_) < 0.02) windGustT_ = 0.15 + 0.85 * std::fabs(rnd());
+      windGust_ += (windGustT_ - windGust_) * (256.0 / rate) * 0.35;
+    }
+    const double w = rnd();
+    const double g = windGust_ * (0.6 + 0.6 * sp);
+    for (int b = 0; b < 2; b++) {   // deux filtres passe-bande (variables d'état) dont la hauteur suit la rafale
+      const double fc = (220.0 + 650.0 * g) * (b ? 2.1 : 1.0);
+      const double f = 2 * std::sin(PI * fc / rate), q = b ? 0.18 : 0.12;
+      windLow_[b] += f * windBand_[b];
+      const double high = w - windLow_[b] - q * windBand_[b];
+      windBand_[b] += f * high;
+    }
+    windBand2_[0] += (w - windBand2_[0]) * (2 * PI * 180.0 / rate);   // souffle grave
+    const double v = (windBand_[0] * 0.09 + windBand_[1] * 0.045 * (0.4 + sp)) * (0.35 + 0.9 * g) + windBand2_[0] * 0.5 * (0.3 + 0.7 * g);
+    const int out = int(pcm[i] + v * windGain_ * volume * 32767.0 * 1.7);
+    pcm[i] = int16_t(std::clamp(out, -32768, 32767));
+  }
+}
 bool HdView::raining() const { return params.ultra && (params.weather == 1 || params.weather == 2) && Renderer3D::gpu() && racing(); }
 
 void HdView::mixFireworks(int16_t *pcm, size_t n, int rate, double volume) {

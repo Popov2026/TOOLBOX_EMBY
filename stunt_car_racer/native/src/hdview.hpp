@@ -70,6 +70,8 @@ class HdView {
   void mixCrowd(int16_t *pcm, size_t n, int rate, double volume);
   // pluie (Ultra, carte graphique) : averse et chuintement des pneus sur la piste mouillée
   bool raining() const;
+  bool snowing() const;
+  void mixWind(int16_t *pcm, size_t n, int rate, double volume);   // neige : vent en rafales
   double flash() const { return flash_; }
   bool boosting = false;   // turbo enclenché (touche), pour l'onde de chaleur devant les échappements   // éclair en cours (0 à 1)
   bool fireworksOn() const { return fwActive_.load() > 0; }
@@ -200,6 +202,7 @@ class HdView {
   double shock_ = 0, boostFx_ = 0;   // effets de caméra : choc récent, chaleur du turbo (lissée)
   double flash_ = 0, nextBolt_ = -1, boltT_ = -1, boltAz_ = 0; uint32_t boltSeed_ = 777;   // orage : éclair (force, prochain, début, direction)
   double thunderDelay_ = -1, thunderGain_ = 0, thunderEnv_ = 0, thunderLp_ = 0, thunderLp2_ = 0, thunderCrack_ = 0; int thunderPending_ = 0;
+  double windGain_ = 0, windGust_ = 0.5, windGustT_ = 0.5, windLow_[2] = {0, 0}, windBand_[2] = {0, 0}, windBand2_[2] = {0, 0}; uint32_t windSeed_ = 99u;
   uint32_t rainSeed_ = 99991; double rainLp_ = 0, rainLp2_ = 0, rainHp_ = 0, rainHpIn_ = 0, tyreLp_ = 0, tyreBp_ = 0, dropEnv_ = 0, dropPh_ = 0, dropF_ = 0, rainGain_ = 0;
   void drawParticles(const Camera &c);
   uint32_t flameTick_ = 0;
