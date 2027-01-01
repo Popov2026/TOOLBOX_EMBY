@@ -66,6 +66,7 @@ GLF(GLenum, glCheckFramebufferStatus, (GLenum))
 GLF(void, glActiveTexture, (GLenum))
 GLF(void, glDrawBuffers, (GLsizei, const GLenum *))
 GLF(void, glBlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum))
+GLF(void, glDrawArraysInstanced, (GLenum, GLint, GLsizei, GLsizei))
 #undef GLF
 
 bool loadGl() {
@@ -79,7 +80,7 @@ bool loadGl() {
   L(glGetUniformLocation) L(glUniform1i) L(glUniform1f) L(glUniform2f) L(glUniform3f) L(glUniform4f) L(glUniform4fv) L(glUniformMatrix3fv)
   L(glGenVertexArrays) L(glBindVertexArray) L(glGenBuffers) L(glBindBuffer) L(glBufferData) L(glVertexAttribPointer)
   L(glEnableVertexAttribArray) L(glGenFramebuffers) L(glBindFramebuffer) L(glFramebufferTexture2D) L(glGenRenderbuffers)
-  L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture) L(glDrawBuffers) L(glBlendFuncSeparate)
+  L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture) L(glDrawBuffers) L(glBlendFuncSeparate) L(glDrawArraysInstanced)
 #undef L
   return ok;
 #endif
@@ -112,6 +113,125 @@ void main() {
   gl_Position = vec4((s / uSize * 2.0 - 1.0) * z, 0.0, z);
   vRel = uMt * aCam;
   vColor = aColor; vMisc = aMisc; vO = aO; vU = aU; vV = aV; vSW = aSW; vR = aR; vN = aN;
+}
+)";
+
+// herbe : un brin effilé et courbé (7 niveaux, bande de triangles), répété par instances sur une grille
+// qui suit la caméra ; position, taille, orientation et couleur tirées du numéro de case du monde
+// (stables quand on avance), masque des zones sans herbe (route, rampes, décor), vent calculé ici
+const char *VS_GRASS = R"(#version 330 core
+layout(location = 0) in vec2 aBlade;   // hauteur relative (0 : pied, 1 : pointe), côté (-1 / 1)
+uniform vec4 uProj;
+uniform vec2 uSize;
+uniform mat3 uMt;
+uniform vec3 uCamPos;
+uniform sampler2D uMask;
+uniform vec4 uBox;       // coin (x, z) et taille du masque
+uniform float uGround, uTime, uWind, uSpacing, uRadius;
+uniform int uN;
+out vec3 vRel;
+out vec3 vNrm;
+out float vT;
+out vec3 vTint;
+float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+  vRel = vec3(0.0); vNrm = vec3(0.0, 1.0, 0.0); vT = 0.0; vTint = vec3(1.0);
+  int cx = gl_InstanceID % uN, cz = gl_InstanceID / uN;
+  vec2 cell = floor(uCamPos.xz / uSpacing) + vec2(float(cx - uN / 2), float(cz - uN / 2));
+  float r1 = h1(cell), r2 = h1(cell + 17.31), r3 = h1(cell + 41.77), r4 = h1(cell + 73.13);
+  vec2 p = (cell + vec2(r1, r2)) * uSpacing;
+  vec2 rel = p - uCamPos.xz;
+  float d = length(rel);
+  vec2 muv = (p - uBox.xy) / uBox.zw;
+  float m = (muv.x < 0.0 || muv.y < 0.0 || muv.x > 1.0 || muv.y > 1.0) ? 1.0 : textureLod(uMask, muv, 0.0).r;
+  float dens = m * (1.0 - smoothstep(uRadius * 0.4, uRadius, d));   // au loin : de moins en moins de brins
+  vec3 fwd = uMt * vec3(0.0, 0.0, 1.0);
+  if (dens <= r4 || d < 110.0 || dot(vec3(rel.x, uGround - uCamPos.y, rel.y), fwd) < -300.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float grow = clamp((dens - r4) / 0.25, 0.0, 1.0);   // pousse en douceur à l'entrée de la zone
+  float H = (16.0 + 30.0 * r3 * r3) * (0.6 + 0.4 * m) * grow * smoothstep(110.0, 260.0, d);   // couchée sous la voiture
+  float ang = r1 * 6.2831853 + r2 * 2.0;
+  vec2 dir = vec2(cos(ang), sin(ang)), side = vec2(-dir.y, dir.x);
+  float t = aBlade.x;
+  float w = (1.3 + 1.0 * r2) * pow(1.0 - t, 0.8) * (1.0 + 3.0 * d / uRadius);   // plus large au loin : pas de scintillement
+  vec2 wd = vec2(0.8, 0.6);
+  float gust = 0.5 + 0.5 * sin(uTime * 1.1 + dot(p, wd) * 0.0021) * sin(uTime * 0.37 + dot(p, wd.yx) * 0.0013);
+  float sway = sin(uTime * 2.6 + r1 * 6.2831 + dot(p, wd) * 0.012) * 0.3;
+  float bendAmt = 0.25 + 0.45 * r3 + (gust * 0.6 + sway) * (0.35 + 0.9 * uWind);
+  vec2 bd = normalize(mix(dir, wd, 0.55 + 0.3 * gust));
+  float bend = bendAmt * t * t;
+  vec3 wp = vec3(p.x, uGround, p.y) + vec3(side.x, 0.0, side.y) * w * aBlade.y;
+  wp.xz += bd * bend * H * 0.75;
+  wp.y += H * t * (1.0 - 0.3 * bendAmt * bendAmt * t);
+  vNrm = normalize(vec3(dir.x, 0.0, dir.y) * (1.0 - 0.5 * t) + vec3(bd.x, 1.6, bd.y) * 0.5 * t);   // normale qui suit la courbure
+  vT = t;
+  vTint = mix(vec3(0.85, 0.95, 0.7), vec3(1.1, 1.05, 0.75), r2) * (0.85 + 0.3 * r4);
+  vRel = wp - uCamPos;
+  vec3 a = transpose(uMt) * vRel;
+  float z = a.z;
+  vec2 s = vec2(uProj.z + uProj.x * a.x / z, uProj.w - uProj.y * a.y / z);
+  gl_Position = vec4((s / uSize * 2.0 - 1.0) * z, 0.0, z);
+}
+)";
+
+const char *FS_GRASS = R"(#version 330 core
+in vec3 vRel;
+in vec3 vNrm;
+in float vT;
+in vec3 vTint;
+uniform vec3 uCamPos;
+uniform vec3 uAmb;
+uniform vec3 uSunDirP;
+uniform vec4 uFog;
+uniform float uFogMax;
+uniform float uShadowK;
+uniform int uNLights;
+uniform vec4 uLights[32];
+uniform float uLightK;
+uniform int uShadowOn;
+uniform sampler2D uShadow;
+uniform mat3 uLight;
+uniform vec4 uShadowBox;
+uniform float uShadowDepth;
+out vec4 oColor;
+float sunShadow(vec3 w) {
+  vec3 l = uLight * (w - uShadowBox.xyz);
+  vec2 uv = l.xy / uShadowBox.w * 0.5 + 0.5;
+  float d = l.z / uShadowDepth * 0.5 + 0.5;
+  if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0 || d >= 1.0) return 0.0;
+  vec2 ts = 1.0 / vec2(textureSize(uShadow, 0));
+  float s = 0.0;
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++)
+      s += texture(uShadow, uv + vec2(float(x), float(y)) * ts * 1.5).r < d - 0.0012 ? 1.0 : 0.0;
+  vec2 e = min(uv, 1.0 - uv);
+  return s / 9.0 * clamp(min(e.x, e.y) * 12.0, 0.0, 1.0);
+}
+void main() {
+  gl_FragDepth = clamp(-log2(max(gl_FragCoord.w, 1e-30)) / 48.0, 0.0, 1.0);
+  vec3 v = normalize(vRel);
+  vec3 n = normalize(vNrm);
+  if (dot(n, v) > 0.0) n = -n;   // brin vu des deux côtés
+  vec3 sun = normalize(uSunDirP);
+  vec3 root = vec3(0.10, 0.20, 0.05), tip = vec3(0.45, 0.62, 0.20);
+  vec3 alb = mix(root, tip, smoothstep(0.0, 1.0, vT)) * vTint;
+  float sh = uShadowOn != 0 ? 1.0 - uShadowK * 1.6 * sunShadow(uCamPos + vRel) : 1.0;
+  float day = clamp(uAmb.g * 1.25 - 0.1, 0.0, 1.0);
+  float diff = max(dot(n, sun), 0.0);
+  float trans = pow(max(dot(v, sun), 0.0), 3.0) * vT * 0.9;            // contre-jour : la lumière traverse la pointe
+  float spec = pow(max(dot(reflect(v, n), sun), 0.0), 24.0) * 0.18 * vT; // reflet cireux
+  float ao = mix(0.35, 1.0, vT);                                        // pied dans l'ombre des autres brins
+  vec3 light = uAmb * (0.55 + 0.45 * diff * sh) * ao + vec3(1.0, 0.95, 0.75) * (trans * sh * day) + vec3(spec * sh * day);
+  if (uLightK > 0.0) {
+    vec3 w = uCamPos + vRel;
+    for (int i = 0; i < uNLights; i++) {
+      vec3 L = uLights[i].xyz - w;
+      float a = clamp(1.0 - length(L) / uLights[i].w, 0.0, 1.0);
+      light += vec3(1.0, 0.9, 0.72) * (a * a * 1.7 * uLightK) * ao;
+    }
+  }
+  vec3 c = alb * light;
+  if (uFogMax > 0.0) c = mix(c, uFog.rgb, uFogMax * (1.0 - exp(-length(vRel) / uFog.w)));
+  oColor = vec4(c, 1.0);
 }
 )";
 
@@ -1051,6 +1171,28 @@ bool Gpu3D::build(std::string &err) {
   if (glGetError() != GL_NO_ERROR) { err = L("erreur OpenGL à la préparation", "OpenGL error during setup"); return false; }
   // ombres du soleil : carte des profondeurs vue du soleil (unité de texture 6) ; facultatives : en
   // cas d'échec (mémoire de la carte graphique), le rendu continue sans elles
+  {   // herbe instanciée (facultative : sans elle, le reste marche)
+    std::string e2;
+    progGrass_ = link(VS_GRASS, FS_GRASS, e2);
+    if (progGrass_) {
+      p_glGenVertexArrays(1, &vaoGrass_);
+      p_glBindVertexArray(vaoGrass_);
+      p_glGenBuffers(1, &vboGrass_);
+      p_glBindBuffer(K_ARRAY, vboGrass_);
+      float bl[7 * 2 * 2];
+      for (int i = 0; i < 7; i++) {
+        const float t = float(i) / 6.f;
+        bl[i * 4] = t; bl[i * 4 + 1] = -1.f; bl[i * 4 + 2] = t; bl[i * 4 + 3] = 1.f;
+      }
+      p_glBufferData(K_ARRAY, ptrdiff_t(sizeof bl), bl, 0x88E4 /* GL_STATIC_DRAW */);
+      p_glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 8, nullptr);
+      p_glEnableVertexAttribArray(0);
+      glGenTextures(1, &grassTex_);
+      p_glUseProgram(progGrass_);
+      p_glUniform1i(p_glGetUniformLocation(progGrass_, "uMask"), 9);
+      p_glUniform1i(p_glGetUniformLocation(progGrass_, "uShadow"), 6);
+    }
+  }
   progShadow_ = link(VS_SHADOW, FS_SHADOW, err);
   if (!progShadow_) { err.clear(); return true; }
   p_glUseProgram(progPoly_);
@@ -1255,6 +1397,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   // ombres du soleil : profondeur de la scène vue du soleil (projection orthogonale), puis chaque
   // pixel compare sa distance au soleil à celle de la carte
   const bool shadows = r.sunShadows_ && shadowTex_ && progShadow_ && shadowK > 0.01f;
+  float shLm[9] = {}, shBox[4] = {}, shD = 1;
   if (shadows) {
     const double SL[3] = {sunD[0], sunD[1], sunD[2]};   // vers le soleil (plus bas : ombres plus longues)
     double sl = std::sqrt(SL[0] * SL[0] + SL[1] * SL[1] + SL[2] * SL[2]);
@@ -1277,6 +1420,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform3f(p_glGetUniformLocation(progShadow_, "uCamPos"), float(c.pos.x), float(c.pos.y), float(c.pos.z));
     p_glUniformMatrix3fv(p_glGetUniformLocation(progShadow_, "uLight"), 1, GL_FALSE, lm);
     p_glUniform4f(p_glGetUniformLocation(progShadow_, "uShadowBox"), float(cx), float(cy), float(cz), float(R));
+    std::memcpy(shLm, lm, sizeof lm); shBox[0] = float(cx); shBox[1] = float(cy); shBox[2] = float(cz); shBox[3] = float(R); shD = float(D);
     p_glUniform1f(p_glGetUniformLocation(progShadow_, "uShadowDepth"), float(D));
     p_glBindFramebuffer(K_FB, shadowFbo_);
     glViewport(0, 0, SHADOW_N, SHADOW_N);
@@ -1298,6 +1442,57 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   for (const Run &run : runs_) {
     glDepthFunc(run.fixed ? GL_LEQUAL : GL_LESS);
     glDrawElements(GL_TRIANGLES, GLsizei(run.count), GL_UNSIGNED_INT, reinterpret_cast<const void *>(run.first * 4));
+  }
+  if (r.grass_.on && progGrass_ && r.grass_.mask) {   // herbe : des dizaines de milliers de brins en un seul appel
+    const auto &g = r.grass_;
+    p_glActiveTexture(K_TEX0 + 9); glBindTexture(GL_TEXTURE_2D, grassTex_);
+    if (grassVer_ != g.version) {
+      grassVer_ = g.version;
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+      glTexImage2D(GL_TEXTURE_2D, 0, 0x8229 /* GL_R8 */, g.mw, g.mh, 0, K_RED, GL_UNSIGNED_BYTE, g.mask);
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+    }
+    p_glUseProgram(progGrass_);
+    const GLuint pg = progGrass_;
+    p_glUniform4f(p_glGetUniformLocation(pg, "uProj"), float(c.focal), float(c.focalY), float(c.cx), float(c.cy));
+    p_glUniform2f(p_glGetUniformLocation(pg, "uSize"), float(r.W_), float(r.H_));
+    p_glUniformMatrix3fv(p_glGetUniformLocation(pg, "uMt"), 1, GL_FALSE, mt);
+    p_glUniform3f(p_glGetUniformLocation(pg, "uCamPos"), float(c.pos.x), float(c.pos.y), float(c.pos.z));
+    p_glUniform4f(p_glGetUniformLocation(pg, "uBox"), float(g.x0), float(g.z0), float(g.cell * g.mw), float(g.cell * g.mh));
+#ifdef __EMSCRIPTEN__
+    const float spacing = 20.f; const int N = 300;   // navigateur : un peu moins de brins
+#else
+    const float spacing = 12.f; const int N = 560;   // 310 000 brins autour de la caméra
+#endif
+    p_glUniform1f(p_glGetUniformLocation(pg, "uGround"), float(g.gy));
+    p_glUniform1f(p_glGetUniformLocation(pg, "uTime"), float(g.time));
+    p_glUniform1f(p_glGetUniformLocation(pg, "uWind"), float(g.wind));
+    p_glUniform1f(p_glGetUniformLocation(pg, "uSpacing"), spacing);
+    p_glUniform1f(p_glGetUniformLocation(pg, "uRadius"), spacing * float(N) * 0.5f);
+    p_glUniform1i(p_glGetUniformLocation(pg, "uN"), N);
+    p_glUniform3f(p_glGetUniformLocation(pg, "uAmb"), amb[0], amb[1], amb[2]);
+    p_glUniform3f(p_glGetUniformLocation(pg, "uSunDirP"), float(sunD[0]), float(sunD[1]), float(sunD[2]));
+    p_glUniform4f(p_glGetUniformLocation(pg, "uFog"), fogRGB_[0], fogRGB_[1], fogRGB_[2], float(r.fogD_ * (1 - 0.45 * r.rain_)));
+    p_glUniform1f(p_glGetUniformLocation(pg, "uFogMax"), r.fog_ ? float(r.fogMax_) : 0.f);
+    p_glUniform1f(p_glGetUniformLocation(pg, "uShadowK"), shadowK);
+    p_glUniform1i(p_glGetUniformLocation(pg, "uNLights"), nLight_);
+    if (nLight_) p_glUniform4fv(p_glGetUniformLocation(pg, "uLights"), nLight_, lightV_);
+    p_glUniform1f(p_glGetUniformLocation(pg, "uLightK"), float(1 - day));
+    p_glUniform1i(p_glGetUniformLocation(pg, "uShadowOn"), shadows ? 1 : 0);
+    if (shadows) {
+      p_glUniformMatrix3fv(p_glGetUniformLocation(pg, "uLight"), 1, GL_FALSE, shLm);
+      p_glUniform4f(p_glGetUniformLocation(pg, "uShadowBox"), shBox[0], shBox[1], shBox[2], shBox[3]);
+      p_glUniform1f(p_glGetUniformLocation(pg, "uShadowDepth"), shD);
+    }
+    p_glBindVertexArray(vaoGrass_);
+    glDepthFunc(GL_LESS);
+    p_glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 14, N * N);
+    p_glBindVertexArray(vao_);
+    p_glUseProgram(progPoly_);
   }
   // ombres et fumée : testées contre la profondeur sans l'écrire, mélangées dans l'ordre d'envoi
   if (!r.trans_.empty()) {

@@ -80,6 +80,9 @@ class Renderer3D {
   void setRain(double k) { rain_ = k; }   // pluie (0 : sec, 1 : averse) : piste mouillée et reflets
   void setStorm(bool on, double flash, double boltAz, double boltSeed, double boltAge) { storm_ = on; flash_ = flash; boltAz_ = boltAz; boltSeed_ = boltSeed; boltAge_ = boltAge; }   // orage : éclair (force, direction, forme, âge)
   void setMist(double k, double groundY) { mist_ = k; mistY_ = groundY; }   // brouillard au sol (0 à 1), niveau du sol
+  // herbe instanciée (carte graphique) : masque des zones où elle pousse (0 à 255) sur le circuit
+  struct GrassField { const uint8_t *mask = nullptr; int mw = 0, mh = 0; double x0 = 0, z0 = 0, cell = 1; unsigned version = 0; double gy = 0, wind = 0, time = 0; bool on = false; };
+  void setGrass(const GrassField &g) { grass_ = g; }
   void setCameraFx(double speed, double shock, double boost) { fxSpeed_ = speed; fxShock_ = shock; fxBoost_ = boost; }   // flou de vitesse, choc, chaleur du turbo
   void finish(uint32_t *out);   // rastérisation (multi-cœurs) dans out (W×H ARGB)
   int threads() const { return threads_; }
@@ -108,6 +111,7 @@ class Renderer3D {
   bool fog_ = false; uint32_t fogC_ = 0; double fogD_ = 1, fogMax_ = 0;
   bool sunShadows_ = false, post_ = false, emissive_ = false;
   bool storm_ = false;
+  GrassField grass_;
   double mist_ = 0, mistY_ = 0;
   double fxSpeed_ = 0, fxShock_ = 0, fxBoost_ = 0;
   double sunElev_ = 45, rain_ = 0, flash_ = 0, boltAz_ = 0, boltSeed_ = 0, boltAge_ = -1;

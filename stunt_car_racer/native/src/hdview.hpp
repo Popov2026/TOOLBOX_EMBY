@@ -148,7 +148,8 @@ class HdView {
   double specYaw_ = 0, specPitch_ = 0, specZoom_ = 1, specT_ = 0, specH_ = 0;   // visée et hauteur lissées, temps passé à cette tribune
   uint32_t specFrame_ = 0;
   struct Tuft { float x, z, ph, h; };
-  std::vector<Tuft> grass_; const Track *grassTrack_ = nullptr; size_t grassN_ = 0;   // herbe 3D (calculée à la première vue du circuit)
+  std::vector<uint8_t> grassMask_; int grassW_ = 0, grassH_ = 0; double grassX0_ = 0, grassZ0_ = 0, grassCell_ = 1; unsigned grassVer_ = 0;
+  const Track *grassTrack_ = nullptr; size_t grassN_ = 0;   // herbe 3D (calculée à la première vue du circuit)
   std::map<int, std::vector<SceneObj>> scenery_;   // décor de chaque circuit (calculé à la première vue)
   void drawScenery(const Camera &c, int track, double hs);
   void drawCornerBoards(const Camera &c, const Track &tr, double hs, double gy);
