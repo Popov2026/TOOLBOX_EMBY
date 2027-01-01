@@ -532,6 +532,26 @@ uniform float uRain;    // ciel couvert
 uniform float uStorm;   // orage : ciel plus sombre
 uniform vec4 uBolt;     // éclair : force du flash, direction (angle), forme, âge (s)
 out vec4 oColor;
+uniform int uCloudSteps;   // pas de la marche dans les nuages
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise3(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), f.x), mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+             mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x), mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0)), f.x), f.y), f.z);
+}
+float cloudShape(vec3 p, int oct) {
+  vec3 q = p / 3400.0 + vec3(uT * 0.045, 0.0, uT * 0.02);   // dérive avec le vent
+  float n = noise3(q) * 0.56 + noise3(q * 2.03 + 11.0) * 0.27;
+  if (oct > 2) n += noise3(q * 4.11 + 23.0) * 0.12 + noise3(q * 8.3 + 37.0) * 0.05;
+  else n += 0.085;
+  float h = clamp((p.y - 7500.0) / 5000.0, 0.0, 1.0);
+  float prof = smoothstep(0.0, 0.12, h) * smoothstep(1.0, 0.45, h);   // fond plat, sommet bombé
+  float cov = 0.56 - 0.26 * uRain - 0.1 * uStorm;
+  return clamp((n - cov) * 5.0, 0.0, 1.0) * prof;
+}
+float cloudDens(vec3 p) { return cloudShape(p, 4); }
+float cloudDensLo(vec3 p) { return cloudShape(p, 2); }
 float jag(float t, float sd) { return sin(t * 1.7 + sd * 13.0) * 0.5 + sin(t * 4.3 + sd * 29.0) * 0.3 + sin(t * 11.1 + sd * 53.0) * 0.2; }
 float mipc(float u, float v, float foot) {
   float l = foot > 1.0 ? min(ceil(log2(foot)), 8.0) : 0.0;
@@ -582,20 +602,40 @@ void main() {
     float glow = min(1.0, h * h * h * h * 0.35 + (sd > 0.9994 ? 1.0 : sd > 0.999 ? (sd - 0.999) * 2500.0 : 0.0));
     c += (vec3(255.0, 246.0, 222.0) - c) * glow;
   }
-  if (e > 0.015) {
-    float tt = 9000.0 / ray.y;
-    float px = uCamPos.x + ray.x * tt, pz = uCamPos.z + ray.z * tt;
-    float foot = 8.0 * tt * il / uProj.x / 260.0 / max(0.05, e);
-    float nv = mipc(px / 260.0 + uT * 2.2, pz / 260.0 + uT * 0.9, foot);
-    float k = clamp((nv + 0.02 + uRain * 0.3) / 0.22, 0.0, 1.0);   // couvert sous la pluie
-    k = k * k * (3.0 - 2.0 * k) * clamp((e - 0.015) / 0.12, 0.0, 1.0);
-    if (k > 0.0) {
-      float dense = clamp(nv * 2.2, 0.0, 1.0), lit = max(0.0, sd);
-      vec3 cl = vec3(248.0 - 52.0 * dense + 7.0 * lit, 249.0 - 48.0 * dense + 4.0 * lit, 252.0 - 38.0 * dense);
-      cl = mix(cl * vec3(0.10, 0.11, 0.16), cl, uDay);                    // nuages sombres la nuit
-      cl = mix(cl, vec3(255.0, 170.0, 120.0) * (0.55 + 0.45 * lit), uDusk * 0.6);   // dorés au crépuscule
-      cl = mix(cl, vec3(118.0, 124.0, 136.0) * (0.55 + 0.45 * dense) * (0.12 + 0.88 * uDay), uRain * 0.8);
-      c += (cl - c) * k * 0.92;
+  if (e > 0.004 && uCloudSteps > 0) {   // nuages volumétriques : marche du rayon dans une couche de bruit 3D, éclairée par le soleil
+    vec3 rd = ray * il;
+    const float yb = 7500.0, yt = 12500.0;
+    float t0 = max(0.0, (yb - uCamPos.y) / rd.y), t1 = (yt - uCamPos.y) / rd.y;
+    t1 = min(t1, t0 + 26000.0);
+    if (t0 < 90000.0 && t1 > t0) {
+      int steps = uCloudSteps;
+      float dt = (t1 - t0) / float(steps);
+      float t = t0 + dt * hash3(vec3(gl_FragCoord.xy, uT * 60.0));   // départ décalé : pas de bandes
+      vec3 sunc = mix(vec3(255.0, 248.0, 236.0), vec3(255.0, 158.0, 96.0), uDusk) * (0.08 + 0.92 * uDay);
+      vec3 ambc = mix(vec3(150.0, 158.0, 176.0), mix(zn, hz, 0.5), 0.35) * (0.12 + 0.88 * uDay) * mix(1.0, 0.75, uRain);
+      float cosA = dot(rd, normalize(uSunDir));
+      float phase = 0.55 + 0.9 * pow(max(cosA, 0.0), 8.0) + 0.25 * cosA;   // bords lumineux face au soleil
+      float Tr = 1.0;
+      vec3 acc = vec3(0.0);
+      vec3 ls = normalize(uSunDir + vec3(0.0, 0.25, 0.0));
+      for (int i = 0; i < 48; i++) {
+        if (i >= steps || Tr < 0.03) break;
+        vec3 q = uCamPos + rd * t;
+        float dn = cloudDens(q);
+        if (dn > 0.001) {
+          float od = 0.0;   // ombre propre : densité vers le soleil
+          for (int j = 1; j <= 3; j++) od += cloudDensLo(q + ls * (float(j) * 420.0));
+          float light = exp(-od * 0.55) * (0.75 + 0.25 * (1.0 - exp(-dn * 6.0))) * 1.25;   // lumière qui a traversé le nuage
+          float hh = (q.y - yb) / (yt - yb);
+          vec3 col = sunc * light * phase * (1.0 - 0.6 * uRain) + ambc * (0.45 + 0.55 * hh);   // dessous gris, sommet éclairé
+          float a = 1.0 - exp(-dn * dt * 0.0016);
+          acc += Tr * a * col;
+          Tr *= 1.0 - a;
+        }
+        t += dt;
+      }
+      float far = exp(-t0 / 60000.0) * clamp((e - 0.004) / 0.05, 0.0, 1.0);   // au loin : fondu dans le ciel
+      c = mix(c, acc / max(1.0 - Tr, 1e-3), (1.0 - Tr) * far);
     }
   }
   if (uStorm > 0.0) {
@@ -1304,6 +1344,11 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uDusk"), float(dusk));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uRain"), float(r.rain_));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uStorm"), r.storm_ ? 1.f : 0.f);
+#ifdef __EMSCRIPTEN__
+    p_glUniform1i(p_glGetUniformLocation(progSky_, "uCloudSteps"), r.post_ ? 20 : 0);
+#else
+    p_glUniform1i(p_glGetUniformLocation(progSky_, "uCloudSteps"), r.post_ ? 40 : 0);
+#endif
     p_glUniform4f(p_glGetUniformLocation(progSky_, "uBolt"), float(r.flash_), float(r.boltAz_), float(r.boltSeed_), r.storm_ ? float(r.boltAge_) : -1.f);
     p_glActiveTexture(K_TEX0 + 4); glBindTexture(GL_TEXTURE_2D, tex_[4]);
     p_glBindVertexArray(vaoFull_);
