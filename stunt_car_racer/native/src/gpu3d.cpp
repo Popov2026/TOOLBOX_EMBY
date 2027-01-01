@@ -577,6 +577,7 @@ uniform vec3 uSunDir;   // vers le soleil
 uniform float uDay;     // 1 : jour, 0 : nuit
 uniform float uDusk;    // lever / coucher du soleil
 uniform float uRain;    // ciel couvert
+uniform float uBow;     // arc-en-ciel (pluie avec du soleil)
 uniform float uStorm;   // orage : ciel plus sombre
 uniform vec4 uBolt;     // éclair : force du flash, direction (angle), forme, âge (s)
 out vec4 oColor;
@@ -685,6 +686,29 @@ void main() {
       float far = exp(-t0 / 60000.0) * clamp((e - 0.004) / 0.05, 0.0, 1.0);   // au loin : fondu dans le ciel
       c = mix(c, acc / max(1.0 - Tr, 1e-3), (1.0 - Tr) * far);
     }
+  }
+  if (uBow > 0.0) {   // arc-en-ciel : cône de 42° autour du point opposé au soleil, second arc pâle à 51°
+    vec3 rd = ray * il;
+    vec3 sn = normalize(sun);
+    float eb = min(asin(clamp(sn.y, -1.0, 1.0)), radians(28.0));   // arc toujours assez haut pour être vu
+    vec3 sb = normalize(vec3(sn.x, 0.0, sn.z) + 1e-5) * cos(eb) + vec3(0.0, sin(eb), 0.0);
+    float th = degrees(acos(clamp(dot(rd, -sb), -1.0, 1.0)));
+    float foot = clamp(rd.y * 14.0, 0.0, 1.0);   // pied de l'arc fondu dans l'horizon
+    vec3 bow = vec3(0.0);
+    float x1 = (th - 40.6) / 2.0;   // 0 : violet (intérieur), 1 : rouge (extérieur)
+    if (x1 > -0.3 && x1 < 1.3) {
+      vec3 sp = clamp(vec3(1.6 - abs(x1 - 0.92) * 3.4, 1.4 - abs(x1 - 0.55) * 3.6, 1.4 - abs(x1 - 0.12) * 3.6), 0.0, 1.0);
+      sp += vec3(0.55, 0.0, 0.8) * clamp(1.0 - abs(x1 + 0.08) * 5.0, 0.0, 1.0) * 0.5;   // violet
+      bow += sp * smoothstep(-0.3, 0.05, x1) * smoothstep(1.3, 0.95, x1);
+    }
+    float x2 = (53.3 - th) / 3.2;   // second arc : couleurs inversées, plus large et pâle
+    if (x2 > -0.3 && x2 < 1.3) {
+      vec3 sp = clamp(vec3(1.6 - abs(x2 - 0.92) * 3.4, 1.4 - abs(x2 - 0.55) * 3.6, 1.4 - abs(x2 - 0.12) * 3.6), 0.0, 1.0);
+      bow += sp * 0.35 * smoothstep(-0.3, 0.05, x2) * smoothstep(1.3, 0.95, x2);
+    }
+    float inside = smoothstep(41.0, 37.0, th) * 0.10;   // ciel plus clair sous l'arc, bande sombre entre les deux
+    float alex = smoothstep(42.6, 44.0, th) * smoothstep(50.5, 49.0, th) * 0.08;
+    c = c * (1.0 + inside * uBow * foot - alex * uBow * foot) + bow * 78.0 * uBow * foot;
   }
   if (uStorm > 0.0) {
     c *= 1.0 - 0.3 * uDay;
@@ -1418,6 +1442,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uDay"), float(day));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uDusk"), float(dusk));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uRain"), float(r.rain_));
+    p_glUniform1f(p_glGetUniformLocation(progSky_, "uBow"), float(r.post_ && !r.storm_ ? r.rain_ * smooth(4, 14, elevD) : 0.0));
     p_glUniform1f(p_glGetUniformLocation(progSky_, "uStorm"), r.storm_ ? 1.f : 0.f);
 #ifdef __EMSCRIPTEN__
     p_glUniform1i(p_glGetUniformLocation(progSky_, "uCloudSteps"), r.post_ ? 20 : 0);
