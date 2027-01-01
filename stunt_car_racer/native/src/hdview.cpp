@@ -1268,6 +1268,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   else r3d_.setGrass(Renderer3D::GrassField{});
   if (P.ultra && Renderer3D::gpu() && elevNow_ < 4 && P.weather == 0 && racing()) { fwActive_ = 300; drawFireworks(c, tr, gy); }
   if (P.ultra && Renderer3D::gpu() && elevNow_ > 4 && (P.weather == 0 || P.weather == 3)) drawBirds(c, tr, gy);
+  if (P.ultra && Renderer3D::gpu() && (P.weather == 1 || P.weather == 2)) drawRainSplashes(c, tr);
   else if (fwActive_.load() > 0) fwActive_.fetch_sub(1);
   if (opp && opp->valid) {
     if (P.shadows && !(P.ultra && Renderer3D::gpu())) addShadow(*opp, HSCALE, track);   // Ultra sur carte graphique : vraie ombre
@@ -1347,6 +1348,45 @@ void HdView::drawBirds(const Camera &c, double gy) {
 static uint32_t blendARGB(uint32_t a, uint32_t b, double t) {   // mélange de deux couleurs (t de 0 à 1)
   auto ch = [&](int sh) { return uint32_t(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t) << sh; };
   return 0xff000000u | ch(16) | ch(8) | ch(0);
+}
+
+// gerbes de pluie : devant la voiture, chaque goutte qui frappe la piste rebondit en une petite couronne de
+// gouttelettes (quelques centièmes de seconde) ; positions tirées au hasard, renouvelées en continu
+void HdView::drawRainSplashes(const Camera &c, const Track &tr) {
+  if (tr.secs.empty()) return;
+  const double T = frame_ / 50.0, H = params.hScale;
+  const double fx = std::sin(c.yaw), fz = std::cos(c.yaw), rx = std::cos(c.yaw), rz = -std::sin(c.yaw);
+  auto hsh = [](uint32_t x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; };
+  const int keepHint = hint_;
+  const uint32_t col = 0xffd8dee6u;
+  for (int slot = 0; slot < 190; slot++) {
+    const double period = 0.32 + (slot % 7) * 0.02;
+    const double ph = (hsh(uint32_t(slot) * 977u) & 1023) / 1024.0;
+    const double cyc = std::floor(T / period + ph), age = T / period + ph - cyc;
+    const uint32_t h = hsh(uint32_t(slot) * 2654435761u ^ uint32_t(int64_t(cyc)) * 40503u);
+    const double u1 = (h & 1023) / 1023.0, u2 = ((h >> 10) & 1023) / 1023.0;
+    const double dist = 280 + 1300 * std::pow(u1, 1.4), lat = (u2 - 0.5) * 2 * (150 + dist * 0.6);   // l'œil est bas : la route visible est proche
+    const double x = c.pos.x + fx * dist + rx * lat, z = c.pos.z + fz * dist + rz * lat;
+    double yRaw;
+    if (!surfaceRaw(tr, x, z, c.pos.y / H, yRaw)) continue;   // seulement sur la piste (flaques)
+    const double y = yRaw * H + 1;
+    const double a = age, fade = (1 - a) * (1 - a) * (1 - std::clamp((dist - 1000) / 600, 0.0, 1.0) * 0.5);
+    const double s = 1.1 + dist * 0.0009;   // gouttelettes un peu plus grosses au loin (restent visibles)
+    for (int k = 0; k < 6; k++) {   // couronne : gouttelettes projetées en cercle, qui montent puis retombent
+      const double ang = k * PI / 3 + (h >> 20) * 0.01;
+      const double out = a * (16 + 10 * ((h >> (k + 3)) & 1)), up = a * 46 - a * a * 52;
+      const double px = x + std::cos(ang) * out, pz = z + std::sin(ang) * out, py = y + std::max(0.0, up);
+      const double w = s * 0.45, hgt = s * (2.2 + 2.5 * (1 - a));   // fine goutte étirée par sa vitesse
+      Vec3 q[4] = {{px - rx * w, py, pz - rz * w}, {px, py - hgt, pz}, {px + rx * w, py, pz + rz * w}, {px, py + hgt, pz}};
+      r3d_.polyAlpha(q, 4, col, float(0.5 * fade));
+    }
+    if (a < 0.25) {   // éclat central : la goutte qui s'écrase
+      const double g = s * 1.4 * (1 - a * 3);
+      Vec3 q[4] = {{x - rx * g * 1.6, y + 1, z - rz * g * 1.6}, {x, y + 1 - g * 0.3, z}, {x + rx * g * 1.6, y + 1, z + rz * g * 1.6}, {x, y + 1 + g * 0.9, z}};
+      r3d_.polyAlpha(q, 4, 0xffeef2f6u, float(0.4 * (1 - a * 4)));
+    }
+  }
+  hint_ = keepHint;
 }
 
 // volées d'oiseaux : quelques groupes qui tournent au-dessus du circuit près du joueur ; chaque oiseau suit
