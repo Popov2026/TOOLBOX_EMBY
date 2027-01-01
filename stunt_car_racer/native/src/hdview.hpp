@@ -155,6 +155,7 @@ class HdView {
   void drawBalloon(const Camera &c, const Track &tr, double gy, int which);
   void drawBirds(const Camera &c, double gy);
   void drawFireworks(const Camera &c, const Track &tr, double gy);   // Ultra, carte graphique, nuit : feux d'artifice qui éclairent la scène
+  void drawSkids();   // Ultra, carte graphique : traces de pneus sur la piste
   void drawGrass(const Camera &c, const Track &tr, double gy);   // Ultra, carte graphique : touffes d'herbe en 3D qui ondulent
   void drawCockpitHd(const Machine &m, uint32_t *out, int W, int H, double s, double ox);
   void drawCockpitFront(uint32_t *out, int W, int H);
@@ -183,6 +184,8 @@ class HdView {
   // gerbes d'eau des roues sous la pluie (avant : direction de la voiture, droite, vitesse en unités par trame)
   void spawnSpray(const Vec3 &center, const Vec3 &fwd, const Vec3 &right, double speed, double dt, bool rearOnly);
   OppPose sprayOpp_; Vec3 sprayOwn_{0, 0, 0}; bool sprayOwnOk_ = false;
+  struct Skid { Vec3 l0, l1, r0, r1; float born, k; };
+  std::deque<Skid> skids_; Vec3 skidL_{}, skidR_{}, skidPos_{}; double skidYaw_ = 0; bool skidOk_ = false; double skidLand_ = 0;   // traces de pneus
   double elevNow_ = 45;   // hauteur du soleil de la trame (degrés)
   int fwK_[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, fwSec_[16] = {};   // feux d'artifice : section de la piste près du joueur au tir
   int fwBoomK_[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};

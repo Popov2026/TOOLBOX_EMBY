@@ -1233,7 +1233,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
     }
   }
   if (P.ultra) { drawCornerBoards(c, tr, HSCALE, gy); drawBalloon(c, tr, gy, 0); drawBalloon(c, tr, gy, 1); drawBirds(c, gy); }
-  if (P.ultra && Renderer3D::gpu()) drawGrass(c, tr, gy);
+  if (P.ultra && Renderer3D::gpu()) { drawGrass(c, tr, gy); drawSkids(); }
   if (P.ultra && Renderer3D::gpu() && elevNow_ < 4 && P.weather == 0 && racing()) { fwActive_ = 300; drawFireworks(c, tr, gy); }
   else if (fwActive_.load() > 0) fwActive_.fetch_sub(1);
   if (opp && opp->valid) {
@@ -1384,6 +1384,24 @@ void HdView::drawFireworks(const Camera &c, const Track &tr, double gy) {
       if (t < 0.9) r3d_.addLight({bx, by, bz}, 9000 * (1 - t / 0.9));   // l'éclatement éclaire le circuit
     }
     r3d_.setEmissive(false);
+  }
+}
+
+void HdView::drawSkids() {
+  const double now = frame_ / 50.0, wet = params.weather >= 1;
+  for (const Skid &s : skids_) {
+    const double f = std::clamp(1.0 - (now - s.born) / 40.0, 0.0, 1.0) * s.k;   // s'efface en 40 s
+    if (f < 0.02) continue;
+    for (int w = 0; w < 2; w++) {
+      const Vec3 &a = w ? s.r0 : s.l0, &b = w ? s.r1 : s.l1;
+      double dx = b.x - a.x, dz = b.z - a.z; const double l = std::hypot(dx, dz);
+      if (l < 1) continue;
+      dx /= l; dz /= l;
+      const double hw = 13;
+      Vec3 q[4] = {{a.x - dz * hw, a.y, a.z + dx * hw}, {a.x + dz * hw, a.y, a.z - dx * hw}, {b.x + dz * hw, b.y, b.z - dx * hw}, {b.x - dz * hw, b.y, b.z + dx * hw}};
+      if (wet) r3d_.polyAlpha(q, 4, 0xff8a929cu, float(0.22 * f));   // eau chassée : trace plus claire
+      else r3d_.polyAlpha(q, 4, 0xff0c0c0eu, float(0.5 * f));
+    }
   }
 }
 
@@ -1994,6 +2012,31 @@ void HdView::render(const Machine &m, double t, uint32_t *out, int W, int H) {
       sprayOwn_ = own; sprayOwnOk_ = true;
     } else sprayOwnOk_ = false;
     sprayOpp_ = opp;
+    if (params.ultra && Renderer3D::gpu() && racing() && dt > 0) {   // traces de pneus : dérapage (la voiture ne va pas où elle pointe) ou réception
+      const Vec3 own{p.x, p.y * params.hScale / 0.5, p.z};
+      const double sy = std::sin(p.yaw), cy = std::cos(p.yaw);
+      Vec3 L{own.x - sy * 95 - cy * 62, 0, own.z - cy * 95 + sy * 62}, R{own.x - sy * 95 + cy * 62, 0, own.z - cy * 95 - sy * 62};
+      for (Vec3 *w : {&L, &R}) {   // posée sur la route (ou sur le sol à côté), juste au-dessus pour rester visible
+        double yr = 0;
+        const double g = GROUND_RAW * params.hScale;
+        w->y = (surfaceRaw(tracks_[track & 7], w->x, w->z, p.y * 2, yr) ? std::max(g, yr * params.hScale) : g) + 1.5;
+      }
+      double k = 0;
+      if (skidOk_) {
+        const double vx = own.x - skidPos_.x, vz = own.z - skidPos_.z, v = std::hypot(vx, vz), sp = v / dt;
+        const bool ground = std::fabs(own.y - skidPos_.y) < 25 * dt + 4;   // pas en l'air
+        if (sp > 12 && sp < 200 && ground) {
+          const double slip = 1.0 - std::fabs((vx * sy + vz * cy) / v);   // 0 : droit devant, 1 : en travers
+          k = std::clamp((slip - 0.015) / 0.06, 0.0, 1.0);
+        }
+        if (ownImpact_ > 0) skidLand_ = 12;   // réception : gomme écrasée sur quelques trames
+        if (skidLand_ > 0 && ground) { k = std::max(k, 0.9); skidLand_ -= dt; }
+        const double jump = std::hypot(L.x - skidL_.x, L.z - skidL_.z);
+        if (k > 0.05 && jump < 400) skids_.push_back({skidL_, L, skidR_, R, float(frame_ / 50.0), float(k)});
+        while (skids_.size() > 1500 || (!skids_.empty() && frame_ / 50.0 - skids_.front().born > 40)) skids_.pop_front();
+      }
+      skidL_ = L; skidR_ = R; skidPos_ = own; skidYaw_ = p.yaw; skidOk_ = true;
+    } else if (!racing()) { skidOk_ = false; skids_.clear(); }
     shock_ *= std::pow(0.88, dt);
     boostFx_ += ((boosting && racing() ? 1.0 : 0.0) - boostFx_) * (1 - std::pow(0.85, dt));
     if (ownImpact_ > 0) shock_ = std::max(shock_, std::min(1.0, ownImpact_ / 22.0));
