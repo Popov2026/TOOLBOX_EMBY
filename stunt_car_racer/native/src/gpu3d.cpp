@@ -62,6 +62,8 @@ GLF(void, glGenRenderbuffers, (GLsizei, GLuint *))
 GLF(void, glBindRenderbuffer, (GLenum, GLuint))
 GLF(void, glRenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei))
 GLF(void, glFramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint))
+GLF(void, glRenderbufferStorageMultisample, (GLenum, GLsizei, GLenum, GLsizei, GLsizei))
+GLF(void, glBlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum))
 GLF(GLenum, glCheckFramebufferStatus, (GLenum))
 GLF(void, glActiveTexture, (GLenum))
 GLF(void, glDrawBuffers, (GLsizei, const GLenum *))
@@ -80,7 +82,7 @@ bool loadGl() {
   L(glGetUniformLocation) L(glUniform1i) L(glUniform1f) L(glUniform2f) L(glUniform3f) L(glUniform4f) L(glUniform4fv) L(glUniformMatrix3fv)
   L(glGenVertexArrays) L(glBindVertexArray) L(glGenBuffers) L(glBindBuffer) L(glBufferData) L(glVertexAttribPointer)
   L(glEnableVertexAttribArray) L(glGenFramebuffers) L(glBindFramebuffer) L(glFramebufferTexture2D) L(glGenRenderbuffers)
-  L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture) L(glDrawBuffers) L(glBlendFuncSeparate) L(glDrawArraysInstanced)
+  L(glBindRenderbuffer) L(glRenderbufferStorage) L(glFramebufferRenderbuffer) L(glCheckFramebufferStatus) L(glActiveTexture) L(glDrawBuffers) L(glBlendFuncSeparate) L(glDrawArraysInstanced) L(glRenderbufferStorageMultisample) L(glBlitFramebuffer)
 #undef L
   return ok;
 #endif
@@ -1453,6 +1455,16 @@ bool Gpu3D::build(std::string &err) {
   p_glGenFramebuffers(2, fbo_);
   glGenTextures(2, color_);
   glGenTextures(1, &depth_);   // profondeur en texture : lue par le flou de mouvement
+  {   // MSAA : 8 échantillons par pixel sur PC, 4 dans le navigateur (selon ce que la carte accepte)
+    GLint mx = 0; glGetIntegerv(0x8D57 /* GL_MAX_SAMPLES */, &mx);
+#ifdef __EMSCRIPTEN__
+    msaa_ = std::min<int>(4, mx);
+#else
+    msaa_ = std::min<int>(8, mx);
+#endif
+    if (msaa_ >= 2) { p_glGenFramebuffers(1, &msFbo_); p_glGenRenderbuffers(1, &msColor_); p_glGenRenderbuffers(1, &msDepth_); }
+    else msaa_ = 0;
+  }
   progBright_ = link(VS_FULL, FS_BRIGHT, err);
   progBlur_ = progBright_ ? link(VS_FULL, FS_BLUR, err) : 0;
   progPost_ = progBlur_ ? link(VS_FULL, FS_POST, err) : 0;
@@ -1532,6 +1544,15 @@ void Gpu3D::resize(int W, int H) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
   p_glBindFramebuffer(K_FB, fbo_[0]);
   p_glFramebufferTexture2D(K_FB, K_DEPTH_ATT, GL_TEXTURE_2D, depth_, 0);
+  if (msaa_) {
+    while (glGetError() != GL_NO_ERROR) {}
+    p_glBindRenderbuffer(K_RB, msColor_); p_glRenderbufferStorageMultisample(K_RB, msaa_, K_RGBA8, W, H);
+    p_glBindRenderbuffer(K_RB, msDepth_); p_glRenderbufferStorageMultisample(K_RB, msaa_, K_DEPTH24, W, H);
+    p_glBindFramebuffer(K_FB, msFbo_);
+    p_glFramebufferRenderbuffer(K_FB, K_COLOR0, K_RB, msColor_);
+    p_glFramebufferRenderbuffer(K_FB, K_DEPTH_ATT, K_RB, msDepth_);
+    if (glGetError() != GL_NO_ERROR || p_glCheckFramebufferStatus(K_FB) != K_FB_OK) msaa_ = 0;   // refusé : rendu direct, sans MSAA
+  }
   BW_ = std::max(1, W / 4); BH_ = std::max(1, H / 4);
   for (int k = 0; k < 2; k++) {
     glBindTexture(GL_TEXTURE_2D, bloomTex_[k]);
@@ -1561,6 +1582,8 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   resize(r.W_, r.H_);
   p_glBindFramebuffer(K_FB, fbo_[0]);
   if (p_glCheckFramebufferStatus(K_FB) != K_FB_OK) { failed_ = true; restore(); return false; }
+  const unsigned sceneFbo = msaa_ ? msFbo_ : fbo_[0];
+  p_glBindFramebuffer(K_FB, sceneFbo);
   glViewport(0, 0, r.W_, r.H_);
   const Camera &c = r.cam_;
   // heure du jour : hauteur du soleil -> jour, crépuscule, nuit ; direction du soleil (même azimut
@@ -1738,7 +1761,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     for (const Run &run : runs_)
       if (!run.fixed) glDrawElements(GL_TRIANGLES, GLsizei(run.count), GL_UNSIGNED_INT, reinterpret_cast<const void *>(run.first * 4));
     glDisable(GL_POLYGON_OFFSET_FILL);
-    p_glBindFramebuffer(K_FB, fbo_[0]);
+    p_glBindFramebuffer(K_FB, sceneFbo);
     glViewport(0, 0, r.W_, r.H_);
     p_glUseProgram(progPoly_);
     p_glUniformMatrix3fv(p_glGetUniformLocation(progPoly_, "uLight"), 1, GL_FALSE, lm);
@@ -1818,6 +1841,13 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     glDepthMask(GL_TRUE);
   }
   glDisable(GL_DEPTH_TEST);
+  if (msaa_) {   // résolution : moyenne des échantillons -> image nette aux bords ; profondeur recopiée pour le post-traitement
+    p_glBindFramebuffer(0x8CA8 /* READ */, msFbo_);
+    p_glBindFramebuffer(0x8CA9 /* DRAW */, fbo_[0]);
+    p_glBlitFramebuffer(0, 0, r.W_, r.H_, 0, 0, r.W_, r.H_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    p_glBlitFramebuffer(0, 0, r.W_, r.H_, 0, 0, r.W_, r.H_, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    p_glBindFramebuffer(K_FB, fbo_[0]);
+  }
   int src = 0;
   p_glBindVertexArray(vaoFull_);
   if (r.post_) {
