@@ -625,7 +625,29 @@ void main() {
     if (rd.y > 0.0) {
       vec3 cell = floor(rd * 420.0);
       float hs = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-      if (hs > 0.9975) c += vec3(230.0, 235.0, 255.0) * (hs - 0.9975) * 400.0 * (1.0 - uDay) * clamp(rd.y * 6.0, 0.0, 1.0);
+      float tw = 0.75 + 0.25 * sin(uT * (3.0 + hs * 40.0) + hs * 900.0);   // scintillement
+      if (hs > 0.9975) c += vec3(230.0, 235.0, 255.0) * (hs - 0.9975) * 400.0 * tw * (1.0 - uDay) * clamp(rd.y * 6.0, 0.0, 1.0);
+      {   // Voie lactée : bande autour d'un grand cercle incliné, nuages d'étoiles et poussière sombre au centre
+        vec3 nb = normalize(vec3(0.62, 0.22, 0.75));
+        float d = dot(rd, nb);
+        vec3 ax = normalize(cross(nb, vec3(0.0, 1.0, 0.0))), ay = cross(nb, ax);
+        float lon = atan(dot(rd, ay), dot(rd, ax));   // position le long de la bande
+        float core = 0.5 + 0.5 * cos(lon - 0.9);       // centre galactique : plus large et plus chaud
+        float wdt = 0.11 + 0.10 * core;
+        float band = exp(-d * d / (wdt * wdt));
+        if (band > 0.01) {
+          vec3 q = rd * 9.0;
+          float cl = noise3(q) * 0.5 + noise3(q * 2.1 + 5.0) * 0.3 + noise3(q * 4.7 + 9.0) * 0.2;   // nuages d'étoiles
+          float dust = smoothstep(0.35, 0.75, noise3(q * 1.7 + 21.0) * 0.6 + noise3(q * 3.9 + 33.0) * 0.4) * exp(-d * d / (wdt * wdt * 0.18));
+          float glow = band * (0.35 + 0.9 * cl) * (1.0 - 0.75 * dust) * (0.6 + 0.6 * core);
+          vec3 mc = mix(vec3(150.0, 165.0, 205.0), vec3(215.0, 190.0, 150.0), core * core);
+          float vis = (1.0 - uDay) * (1.0 - uRain) * clamp(rd.y * 4.0, 0.0, 1.0);
+          c += mc * glow * 0.42 * vis;
+          vec3 cell2 = floor(rd * 900.0);   // poussière d'étoiles fines dans la bande
+          float h2 = fract(sin(dot(cell2, vec3(41.3, 289.1, 97.7))) * 43758.5453);
+          if (h2 > 1.0 - 0.02 * band * (0.5 + cl)) c += vec3(220.0, 225.0, 255.0) * 0.55 * vis * (1.0 - 0.6 * dust);
+        }
+      }
     }
     {   // étoile filante : une toutes les 6 s environ, traînée qui s'efface
       float n = floor(uT / 6.0), h1 = fract(sin(n * 91.7) * 43758.5), h2 = fract(sin(n * 37.3) * 24634.6), h3 = fract(sin(n * 13.1) * 35791.3);
