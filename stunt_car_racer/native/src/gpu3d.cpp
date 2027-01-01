@@ -749,6 +749,7 @@ uniform vec4 uLightsP[32];
 uniform float uScatK;
 uniform float uFlareK;
 uniform vec3 uMist;      // brouillard au sol : force, niveau du sol, épaisseur (hauteur d'échelle)
+uniform float uHeat;     // mirage de chaleur sur le bitume (soleil, temps sec)
 uniform vec3 uFx;        // vitesse (0 à 1), choc (0 à 1), chaleur du turbo (0 à 1)   // reflets d'objectif (à partir des parties claires floutées)
 in vec2 vUv;
 out vec4 oColor;
@@ -891,6 +892,32 @@ void main() {
       float cosv = abs(dot(v, transpose(uMt) * vec3(0.0, 1.0, 0.0)));
       float fres = 0.2 + 0.8 * pow(1.0 - cosv, 3.0);
       c = mix(c, rc, clamp(wet * fres * found * 1.2, 0.0, 0.62));
+    }
+  }
+  if (uHeat > 0.0) {   // mirage : au ras du bitume chaud, la route lointaine reflète le ciel et ondule
+    float z = zAt(s);
+    if (z > 500.0 && z < 1e6) {
+      vec3 p = camAt(s, z);
+      vec3 rd = normalize(uMt * p);
+      float graze = -rd.y;   // angle sous l'horizon
+      float k = uHeat * smoothstep(700.0, 1900.0, z) * (1.0 - smoothstep(0.03, 0.08, graze)) * step(0.0, graze);
+      if (k > 0.01) {
+        vec3 n = uMt * normalAt(s, p);
+        vec3 src = texture(uImg, vUv).rgb;
+        float mx = max(src.r, max(src.g, src.b)), mn = min(src.r, min(src.g, src.b));
+        float road = smoothstep(0.9, 0.97, n.y) * (1.0 - smoothstep(0.08, 0.16, (mx - mn) / max(mx, 1e-3)));   // plat et gris : le bitume
+        k *= road;
+        if (k > 0.01) {
+          vec2 w = vec2(sin(s.y * 0.9 + uT * 9.0) * 1.6 + sin(s.y * 2.3 - uT * 13.0) * 0.8, 0.0);   // air qui tremble
+          vec3 rr = transpose(uMt) * vec3(rd.x, -rd.y, rd.z);   // rayon renvoyé vers le haut (réfraction totale)
+          vec2 sm = proj(rr * 1e5) + w;
+          if (sm.x >= 0.0 && sm.y >= 0.0 && sm.x < uSize.x && sm.y < uSize.y) {
+            vec3 m = texture(uImg, sm / uSize).rgb;
+            float fl = 0.75 + 0.25 * sin(s.x * 0.05 + uT * 3.0 + s.y * 0.3);   // nappes qui apparaissent et disparaissent
+            c = mix(c, m * 0.95 + 0.03, clamp(k * fl, 0.0, 0.85));
+          }
+        }
+      }
     }
   }
   if (uMotion > 0.0) {
@@ -1598,6 +1625,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
     p_glUniform1f(p_glGetUniformLocation(progPost_, "uFlareK"), 0.55f);
     p_glUniform3f(p_glGetUniformLocation(progPost_, "uMist"), float(r.mist_), float(r.mistY_), 900.f);
     p_glUniform3f(p_glGetUniformLocation(progPost_, "uFx"), float(r.fxSpeed_), float(r.fxShock_), float(r.fxBoost_));
+    p_glUniform1f(p_glGetUniformLocation(progPost_, "uHeat"), float(smooth(8, 30, elevD) * (1 - r.rain_) * (1 - r.mist_) * (r.storm_ ? 0 : 1)));
     {   // soleil à l'écran (repère caméra : M x direction du soleil)
       const double sx = r.M_[0][0] * sunD[0] + r.M_[0][1] * sunD[1] + r.M_[0][2] * sunD[2];
       const double sy = r.M_[1][0] * sunD[0] + r.M_[1][1] * sunD[1] + r.M_[1][2] * sunD[2];
