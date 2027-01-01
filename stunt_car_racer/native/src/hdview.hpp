@@ -156,7 +156,8 @@ class HdView {
   void drawBalloon(const Camera &c, const Track &tr, double gy, int which);
   void drawBirds(const Camera &c, double gy);
   void drawFireworks(const Camera &c, const Track &tr, double gy);   // Ultra, carte graphique, nuit : feux d'artifice qui éclairent la scène
-  void drawSkids();   // Ultra, carte graphique : traces de pneus sur la piste
+  void drawSkids();
+  void drawBirds(const Camera &c, const Track &tr, double gy);   // Ultra, carte graphique : traces de pneus sur la piste
   void drawGrass(const Camera &c, const Track &tr, double gy);   // Ultra, carte graphique : touffes d'herbe en 3D qui ondulent
   void drawCockpitHd(const Machine &m, uint32_t *out, int W, int H, double s, double ox);
   void drawCockpitFront(uint32_t *out, int W, int H);

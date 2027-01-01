@@ -1237,6 +1237,7 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
   if (P.ultra && Renderer3D::gpu()) { drawGrass(c, tr, gy); drawSkids(); }
   else r3d_.setGrass(Renderer3D::GrassField{});
   if (P.ultra && Renderer3D::gpu() && elevNow_ < 4 && P.weather == 0 && racing()) { fwActive_ = 300; drawFireworks(c, tr, gy); }
+  if (P.ultra && Renderer3D::gpu() && elevNow_ > 4 && P.weather != 1 && P.weather != 2) drawBirds(c, tr, gy);
   else if (fwActive_.load() > 0) fwActive_.fetch_sub(1);
   if (opp && opp->valid) {
     if (P.shadows && !(P.ultra && Renderer3D::gpu())) addShadow(*opp, HSCALE, track);   // Ultra sur carte graphique : vraie ombre
@@ -1316,6 +1317,52 @@ void HdView::drawBirds(const Camera &c, double gy) {
 static uint32_t blendARGB(uint32_t a, uint32_t b, double t) {   // mélange de deux couleurs (t de 0 à 1)
   auto ch = [&](int sh) { return uint32_t(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t) << sh; };
   return 0xff000000u | ch(16) | ch(8) | ch(0);
+}
+
+// volées d'oiseaux : quelques groupes qui tournent au-dessus du circuit près du joueur ; chaque oiseau suit
+// le groupe avec un décalage qui ondule (la nuée se déforme), bat des ailes puis plane
+void HdView::drawBirds(const Camera &c, const Track &tr, double gy) {
+  if (tr.secs.empty()) return;
+  (void)c;
+  const double T = frame_ / 50.0;
+  const int ns = int(tr.secs.size());
+  for (int k = 0; k < 4; k++) {
+    // centre du groupe : autour d'un point de la piste un peu devant le joueur, qui change toutes les 40 s
+    const int era = int(std::floor((T + k * 11.0) / 40.0));
+    const uint32_t h = uint32_t(era * 7919 + k * 104729) * 2654435761u;
+    const int sec = (std::max(0, hint_) + int((h >> 8) % 9) + ns * 4) % ns;
+    const Section &S = tr.secs[sec];
+    const double ox = (S.lx + S.rx) / 2, oz = (S.lz + S.rz) / 2;
+    const double R = 1400 + (h >> 20) % 1600, w = (k & 1 ? 1 : -1) * (0.09 + ((h >> 4) & 15) * 0.004);
+    const double a = T * w + k * 1.7;
+    const double cx = ox + std::cos(a) * R + std::sin(T * 0.13 + k) * 600, cz = oz + std::sin(a) * R * 0.75;
+    const double cy = gy + 1100 + ((h >> 12) & 255) * 3 + std::sin(T * 0.21 + k * 2.0) * 180;
+    const double hd = a + (w > 0 ? PI / 2 : -PI / 2);   // cap du groupe (tangente au cercle)
+    const int nb = 9 + int((h >> 26) % 12);
+    for (int i = 0; i < nb; i++) {
+      const double fi = i * 1.618 + k * 3.1;
+      // place dans la nuée : en V étiré qui respire
+      const double lat = (i % 2 ? 1 : -1) * (i / 2) * 55.0 + std::sin(T * 0.7 + fi) * 70;
+      const double back = (i / 2) * 60.0 + std::sin(T * 0.5 + fi * 1.3) * 90;
+      const double up = std::sin(T * 0.9 + fi * 0.7) * 60;
+      const double fx = std::cos(hd), fz = std::sin(hd), sx = -fz, sz = fx;
+      const double px = cx + sx * lat - fx * back, pz = cz + sz * lat - fz * back, py = cy + up;
+      const double hb = hd + std::sin(T * 1.3 + fi) * 0.25;   // chacun son cap, légèrement
+      const double bfx = std::cos(hb), bfz = std::sin(hb), bsx = -bfz, bsz = bfx;
+      const double cyc = std::fmod(T + fi * 0.37, 3.6);
+      const double flap = cyc < 2.0 ? std::sin(T * 15.0 + fi * 2.3) : 0.22;   // battements puis vol plané
+      const double sc = 1.6;
+      auto P3 = [&](double f, double sd, double u) { return Vec3{px + (bfx * f + bsx * sd) * sc, py + u * sc, pz + (bfz * f + bsz * sd) * sc}; };
+      const uint32_t col = 0xff26242au;
+      Vec3 body[4] = {P3(22, 0, 0), P3(0, 5, 1), P3(-20, 0, 0), P3(0, -5, 1)};
+      r3d_.poly(body, 4, col);
+      for (int sd = -1; sd <= 1; sd += 2) {
+        const double e = flap * 12, t = flap * 34;
+        Vec3 wg[5] = {P3(8, 3 * sd, 0), P3(4, 24 * sd, e), P3(-12, 48 * sd, t), P3(-8, 22 * sd, e), P3(-8, 3 * sd, 0)};
+        r3d_.poly(wg, 5, col);
+      }
+    }
+  }
 }
 
 void HdView::drawFireworks(const Camera &c, const Track &tr, double gy) {
