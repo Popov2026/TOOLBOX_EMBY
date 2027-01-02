@@ -996,6 +996,45 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
       }
       Vec3 tp[4] = {{o.x + hx, y1, o.z + hz}, {o.x - hx, y1, o.z - hz}, {o.x - hx + bx, y1, o.z - hz + bz}, {o.x + hx + bx, y1, o.z + hz + bz}};
       face(tp, 4, 0xffbdbdbdu);
+#ifdef __EMSCRIPTEN__
+      const bool hdBoard = params.ultra && Renderer3D::gpu() && dist < 11000;
+#else
+      const bool hdBoard = params.ultra && Renderer3D::gpu() && dist < 22000;
+#endif
+      if (hdBoard) {   // Ultra de près : charpente au dos, passerelle, projecteurs sur potences (modèle maison)
+        const uint32_t steel = 0xff4a4f56u, metal = 0xffa2a8b0u;
+        const double sF = (nr.x * o.fx + nr.z * o.fz) >= 0 ? 1.0 : -1.0;   // côté de l'affiche
+        auto Q = [&](double a, double dep, double y) { return Vec3{o.x + ax * a + o.fx * dep * sF, y, o.z + az * a + o.fz * dep * sF}; };   // a : le long, dep : côté affiche
+        auto bar = [&](Vec3 p0, Vec3 p1, double w, uint32_t col) {   // barre fine vue des deux côtés (deux plans croisés)
+          const Vec3 q1[4] = {{p0.x, p0.y - w, p0.z}, {p1.x, p1.y - w, p1.z}, {p1.x, p1.y + w, p1.z}, {p0.x, p0.y + w, p0.z}};
+          Vec3 t[4] = {q1[0], q1[1], q1[2], q1[3]}; r3d_.poly(t, 4, col);
+          Vec3 t2[4] = {{p0.x - o.fx * w, p0.y, p0.z - o.fz * w}, {p1.x - o.fx * w, p1.y, p1.z - o.fz * w}, {p1.x + o.fx * w, p1.y, p1.z + o.fz * w}, {p0.x + o.fx * w, p0.y, p0.z + o.fz * w}};
+          r3d_.poly(t2, 4, shadeARGB(col, 0.8));
+        };
+        const double db = -14;   // plan de la charpente, derrière le dos du panneau
+        for (int k = 0; k < 3; k++) { const double y = y0 + 15 + k * 60; bar(Q(-L / 2 + 6, db, y), Q(L / 2 - 6, db, y), 4, steel); }   // traverses
+        for (int k = 0; k < 5; k++) { const double a = -L / 2 + 10 + k * (L - 20) / 4; bar(Q(a, db, y0 + 4), Q(a, db, y1 - 4), 3, steel); }   // montants
+        // passerelle d'entretien devant le bas du panneau, avec garde-corps
+        const double yw = y0 - 6;
+        { Vec3 q[4] = {Q(-L / 2, 0, yw), Q(L / 2, 0, yw), Q(L / 2, 34, yw), Q(-L / 2, 34, yw)}; r3d_.poly(q, 4, 0xff5a5f66u); }
+        for (double a = -L / 2 + 4; a <= L / 2 - 4; a += 40) bar(Q(a, 32, yw), Q(a, 32, yw + 30), 1.5, metal);
+        bar(Q(-L / 2, 32, yw + 30), Q(L / 2, 32, yw + 30), 1.8, metal);
+        bar(Q(-L / 2, 32, yw + 15), Q(L / 2, 32, yw + 15), 1.2, metal);
+        // projecteurs : potence au-dessus du panneau, tête tournée vers l'affiche
+        const bool night = elevNow_ < -3;
+        const int NLp = std::max(2, int(L / 180));
+        for (int i = 0; i < NLp; i++) {
+          const double a = -L / 2 + L * (i + 0.5) / NLp;
+          bar(Q(a, -4, y1), Q(a, 70, y1 + 22), 2.2, steel);
+          const Vec3 hc = Q(a, 72, y1 + 18);
+          box(hc.x, hc.z, ax, az, 11, 8, hc.y - 7, hc.y + 7, 0xff2e3238u);
+          Vec3 lens[4] = {Q(a - 9, 66, y1 + 10), Q(a + 9, 66, y1 + 10), Q(a + 9, 64, y1 + 24), Q(a - 9, 64, y1 + 24)};
+          if (night) r3d_.setEmissive(true);
+          r3d_.poly(lens, 4, night ? 0xfffff4dcu : 0xffaab2bau);
+          if (night) r3d_.setEmissive(false);
+        }
+        if (night) r3d_.addLight(Q(0, 90, y0 + 110), 420);   // l'affiche éclairée la nuit
+      }
     } else {   // tribune : gradins garnis de public, murs, toit sur poteaux
       static const uint32_t ROOF[4] = {0xffb82828u, 0xff2a4ea8u, 0xffe8e8e8u, 0xff2f7a3au};
       const double ax = o.fz, az = -o.fx;   // le long de la tribune
