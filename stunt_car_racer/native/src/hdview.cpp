@@ -1131,6 +1131,105 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
           box(pb.x, pb.z, ax, az, 12, 10, gy, yRoof - 20, shadeARGB(concrete, 0.93));
         }
       }
+      if (params.ultra && Renderer3D::gpu() && dist < 30000) {   // Ultra : bâtiment d'accueil au bout de la tribune (modèle maison)
+        static const uint32_t WALL[4] = {0xffe6e0d2u, 0xffc9ced4u, 0xffd8d2c4u, 0xffb9c4cau};
+        const uint32_t wall = WALL[(sd >> 3) % 4], accent = ROOF[sd % 4], glass = 0xff26384au, frame = 0xffe4e6e8u;
+        const double bw = 250, bd = 150, fh = 120, nF = 2, bh = fh * nF;
+        const double ac = -hl - 470, dc = 240;   // centre : au bout gauche, un peu en retrait
+        const Vec3 ctr = P(ac, dc, gy + bh / 2);
+        auto outF = [&](Vec3 *p, int n, uint32_t col) {
+          Vec3 nr = normal(p, n), m{0, 0, 0};
+          for (int i = 0; i < n; i++) { m.x += p[i].x / n; m.y += p[i].y / n; m.z += p[i].z / n; }
+          if (nr.x * (m.x - ctr.x) + nr.y * (m.y - ctr.y) + nr.z * (m.z - ctr.z) < 0) std::reverse(p, p + n);
+          face(p, n, col);
+        };
+        bool clear = true;   // pas sur la piste : le circuit peut tourner juste après la tribune
+        for (const Section &se : tracks_[track & 7].secs) {
+          const double mx = (se.lx + se.rx) * 0.5, mz = (se.lz + se.rz) * 0.5;
+          const double hw = 0.5 * std::hypot(se.lx - se.rx, se.lz - se.rz);
+          if (std::hypot(mx - ctr.x, mz - ctr.z) < hw + 360) { clear = false; break; }
+        }
+        if (clear) {
+        { const Vec3 b = P(ac, dc, 0); box(b.x, b.z, ax, az, bw, bd, gy, gy + bh, wall); }   // volume
+        const bool near = dist < (hdStand ? 15000 : 9000);
+        // façade (côté piste, profondeur dc - bd) et dos (dc + bd) : fenêtres par travée et par étage
+        const bool night = elevNow_ < -3;
+        if (near) {
+          for (int side = 0; side < 2; side++) {
+            const double dep = side == 0 ? dc - bd - 1.5 : dc + bd + 1.5;
+            const int NB = 7;
+            for (int f = 0; f < int(nF); f++)
+              for (int b = 0; b < NB; b++) {
+                const double a0 = ac - bw + 18 + b * (2 * bw - 36) / NB, a1 = a0 + (2 * bw - 36) / NB - 10;
+                const double y0 = gy + f * fh + (f == 0 ? 22 : 18), y1 = gy + (f + 1) * fh - 18;
+                if (side == 0 && f == 0 && b == NB / 2) {   // porte vitrée double, encadrement clair
+                  Vec3 fr[4] = {P(a0 - 4, dep - 0.5, gy), P(a1 + 4, dep - 0.5, gy), P(a1 + 4, dep - 0.5, y1 + 6), P(a0 - 4, dep - 0.5, y1 + 6)}; outF(fr, 4, frame);
+                  Vec3 dr[4] = {P(a0, dep - 1.5, gy), P(a1, dep - 1.5, gy), P(a1, dep - 1.5, y1), P(a0, dep - 1.5, y1)}; outF(dr, 4, 0xff1c2a36u);
+                  const double am = (a0 + a1) / 2;
+                  Vec3 mu[4] = {P(am - 2, dep - 2.5, gy), P(am + 2, dep - 2.5, gy), P(am + 2, dep - 2.5, y1), P(am - 2, dep - 2.5, y1)}; outF(mu, 4, frame);
+                  continue;
+                }
+                const uint32_t h = (sd * 31u + uint32_t(side * 97 + f * 13 + b)) * 2654435761u;
+                const bool lit = night && ((h >> 20) % 10) < 6;
+                Vec3 fr[4] = {P(a0 - 3, dep, y0 - 3), P(a1 + 3, dep, y0 - 3), P(a1 + 3, dep, y1 + 3), P(a0 - 3, dep, y1 + 3)}; outF(fr, 4, frame);
+                if (lit) r3d_.setEmissive(true);
+                const double dg = side == 0 ? dep - 1 : dep + 1;
+                Vec3 gl[4] = {P(a0, dg, y0), P(a1, dg, y0), P(a1, dg, y1), P(a0, dg, y1)};
+                outF(gl, 4, lit ? shadeARGB(0xffffd9a0u, 0.8 + 0.2 * ((h >> 8) % 5) / 4.0) : shadeARGB(glass, 0.9 + 0.25 * ((h >> 8) % 5) / 4.0));
+                if (lit) r3d_.setEmissive(false);
+                const double am = (a0 + a1) / 2, dm = side == 0 ? dep - 2 : dep + 2;   // meneau central
+                Vec3 mu[4] = {P(am - 1.5, dm, y0), P(am + 1.5, dm, y0), P(am + 1.5, dm, y1), P(am - 1.5, dm, y1)}; outF(mu, 4, frame);
+              }
+          }
+          // pignons : deux fenêtres par étage
+          for (int sg = -1; sg <= 1; sg += 2) {
+            const double ea = ac + sg * (bw + 1.5);
+            for (int f = 0; f < int(nF); f++)
+              for (int w = 0; w < 2; w++) {
+                const double d0 = dc - bd + 40 + w * 150, d1 = d0 + 80, y0 = gy + f * fh + 22, y1 = gy + (f + 1) * fh - 18;
+                Vec3 gl[4] = {P(ea, d0, y0), P(ea, d1, y0), P(ea, d1, y1), P(ea, d0, y1)}; outF(gl, 4, glass);
+              }
+          }
+          // auvent au-dessus du rez-de-chaussée (couleur de la tribune), sur deux poteaux
+          const double dA = dc - bd, yA = gy + fh - 4;
+          { Vec3 q[4] = {P(ac - 110, dA, yA), P(ac + 110, dA, yA), P(ac + 110, dA - 90, yA - 10), P(ac - 110, dA - 90, yA - 10)}; r3d_.poly(q, 4, accent); }
+          { Vec3 q[4] = {P(ac - 110, dA - 90, yA - 10), P(ac + 110, dA - 90, yA - 10), P(ac + 110, dA - 90, yA - 24), P(ac - 110, dA - 90, yA - 24)}; outF(q, 4, shadeARGB(accent, 0.8)); }
+          for (int sg = -1; sg <= 1; sg += 2) { const Vec3 pb = P(ac + sg * 100, dA - 84, 0); box(pb.x, pb.z, ax, az, 3, 3, gy, yA - 10, 0xff9aa0a6u); }
+          // bandeau d'enseigne entre les étages
+          { Vec3 q[4] = {P(ac - bw, dA - 2, gy + fh - 2), P(ac + bw, dA - 2, gy + fh - 2), P(ac + bw, dA - 2, gy + fh + 14), P(ac - bw, dA - 2, gy + fh + 14)}; outF(q, 4, accent); }
+          // toit : acrotère, climatiseurs, antenne
+          const double yR = gy + bh;
+          { const Vec3 b = P(ac, dc, 0); box(b.x, b.z, ax, az, bw - 10, bd - 10, yR, yR + 2, 0xff7a7670u); }
+          for (int sg = -1; sg <= 1; sg += 2) {
+            { const Vec3 b = P(ac, dc + sg * (bd - 4), 0); box(b.x, b.z, ax, az, bw, 4, yR, yR + 16, shadeARGB(wall, 0.92)); }
+            { const Vec3 b = P(ac + sg * (bw - 4), dc, 0); box(b.x, b.z, ax, az, 4, bd, yR, yR + 16, shadeARGB(wall, 0.92)); }
+          }
+          for (int u = 0; u < 2; u++) {
+            const Vec3 b = P(ac - 90 + u * 150, dc + 30, 0);
+            box(b.x, b.z, ax, az, 34, 26, yR, yR + 30, 0xffb8bcc0u);
+            box(b.x, b.z, ax, az, 14, 14, yR + 30, yR + 34, 0xff4a4e54u);   // grille du ventilateur
+          }
+          { const Vec3 b = P(ac + 170, dc - 60, 0); box(b.x, b.z, ax, az, 2, 2, yR, yR + 140, 0xffc8ccd0u); }
+        }
+        }
+      }
+      if (params.ultra && Renderer3D::gpu() && dist < 20000) {   // projecteurs sous le bord du toit, tournés vers la piste
+        const bool night = elevNow_ < -3;
+        const int NL = std::max(3, int(L / 330));
+        for (int i = 0; i < NL; i++) {
+          const double a = -hl + L * (i + 0.5) / NL, yl = yF - 30;
+          { const Vec3 b = P(a, -52, 0); box(b.x, b.z, ax, az, 26, 9, yl - 18, yl + 14, 0xff30343au); }   // boîtier
+          // optique inclinée vers la piste (face avant, penchée vers le bas)
+          Vec3 q[4] = {P(a - 22, -62, yl - 16), P(a + 22, -62, yl - 16), P(a + 22, -58, yl + 12), P(a - 22, -58, yl + 12)};
+          Vec3 nr = normal(q, 4);
+          const Vec3 aim = P(a, -400, gy);
+          if (nr.x * (aim.x - q[0].x) + nr.y * (aim.y - q[0].y) + nr.z * (aim.z - q[0].z) < 0) std::reverse(q, q + 4);
+          if (night) r3d_.setEmissive(true);
+          r3d_.poly(q, 4, night ? 0xfffff6e0u : 0xffb8c0c8u);
+          if (night) r3d_.setEmissive(false);
+          r3d_.addLight(P(a, -520, gy + 90), 1400);   // éclaire la piste devant la tribune (la nuit), pas la tribune elle-même
+        }
+      }
       if (params.ultra && dist < 30000) {
         static const uint32_t FLAG[5] = {0xff2456b8u, 0xfff2f2f2u, 0xffe0801cu, 0xff2f8a46u, 0xffd02a2au};
         // drapeaux sur le toit : mât, toile en 5 bandes qui ondule au vent
