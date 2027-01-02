@@ -851,18 +851,113 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
       static const uint32_t GREENS[4] = {0xff2f6a2cu, 0xff3a7a30u, 0xff2a5c34u, 0xff4a8236u};
       const uint32_t leaf = GREENS[sd % 4], trunk = 0xff5a3e26u;
       const bool farLod = dist > 15000;
+#ifdef __EMSCRIPTEN__
+      const bool hdTree = params.ultra && Renderer3D::gpu() && dist < 6000;    // navigateur : moins loin (fluidité)
+#else
+      const bool hdTree = params.ultra && Renderer3D::gpu() && dist < 10000;
+#endif
       if (dist < 9000 && params.shadows) {   // ombre au pied
         Vec3 sh[8];
         for (int i = 0; i < 8; i++) { double a = i * 0.785398; sh[i] = {o.x + std::cos(a) * 125 * k + 40 * k, gy + 1.5, o.z + std::sin(a) * 125 * k + 30 * k}; }
         r3d_.polyAlpha(sh, 8, 0xff000000u, 0.28f);
       }
-      if (!farLod) box(o.x, o.z, 1, 0, 9 * k, 9 * k, gy, gy + (o.kind == SCENE_PINE ? 70 : 115) * k, trunk);
+      if (!farLod && !hdTree) box(o.x, o.z, 1, 0, 9 * k, 9 * k, gy, gy + (o.kind == SCENE_PINE ? 70 : 115) * k, trunk);
       const int N = farLod ? 5 : 7;
       auto ring = [&](double y, double r, Vec3 *v, double rot) {
         for (int i = 0; i < N; i++) { double a = rot + i * 6.2831853 / N; v[i] = {o.x + std::cos(a) * r, y, o.z + std::sin(a) * r}; }
       };
       const double rot = (sd >> 8) % 100 * 0.06;
-      if (o.kind == SCENE_PINE) {   // sapin : cônes empilés
+      if (hdTree) {   // Ultra, de près : arbre détaillé (modèle maison)
+        uint32_t hs = sd * 2654435761u + 12345u;
+        auto rnd = [&]() { hs ^= hs << 13; hs ^= hs >> 17; hs ^= hs << 5; return (hs & 0xffffff) / 16777215.0; };
+        // face orientée vers l'extérieur d'un point de référence (ordre des sommets corrigé si besoin)
+        auto outFace = [&](Vec3 *p, int n, uint32_t col, const Vec3 &ref) {
+          Vec3 nr = normal(p, n), m{0, 0, 0};
+          for (int i = 0; i < n; i++) { m.x += p[i].x / n; m.y += p[i].y / n; m.z += p[i].z / n; }
+          if (nr.x * (m.x - ref.x) + nr.y * (m.y - ref.y) + nr.z * (m.z - ref.z) < 0) std::reverse(p, p + n);
+          face(p, n, col);
+        };
+        // cylindre effilé entre deux points (tronc, branches)
+        auto limb = [&](Vec3 a, Vec3 b, double ra, double rb, int sides, uint32_t col) {
+          Vec3 d{b.x - a.x, b.y - a.y, b.z - a.z};
+          const double dl = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z); d.x /= dl; d.y /= dl; d.z /= dl;
+          Vec3 u = std::fabs(d.y) < 0.9 ? Vec3{0, 1, 0} : Vec3{1, 0, 0};
+          Vec3 e1{d.y * u.z - d.z * u.y, d.z * u.x - d.x * u.z, d.x * u.y - d.y * u.x};
+          double l1 = std::sqrt(e1.x * e1.x + e1.y * e1.y + e1.z * e1.z); e1.x /= l1; e1.y /= l1; e1.z /= l1;
+          Vec3 e2{d.y * e1.z - d.z * e1.y, d.z * e1.x - d.x * e1.z, d.x * e1.y - d.y * e1.x};
+          Vec3 A[8], B[8];
+          for (int i = 0; i < sides; i++) {
+            const double t = i * 6.2831853 / sides, cs = std::cos(t), sn = std::sin(t);
+            A[i] = {a.x + (e1.x * cs + e2.x * sn) * ra, a.y + (e1.y * cs + e2.y * sn) * ra, a.z + (e1.z * cs + e2.z * sn) * ra};
+            B[i] = {b.x + (e1.x * cs + e2.x * sn) * rb, b.y + (e1.y * cs + e2.y * sn) * rb, b.z + (e1.z * cs + e2.z * sn) * rb};
+          }
+          const Vec3 mid{(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2};
+          for (int i = 0; i < sides; i++) { const int j = (i + 1) % sides; Vec3 q[4] = {A[i], A[j], B[j], B[i]}; outFace(q, 4, shadeARGB(col, 0.85 + 0.2 * (i & 1)), mid); }
+        };
+        // touffe de feuillage : boule irrégulière (6 méridiens, 4 parallèles, rayon bosselé)
+        auto clump = [&](Vec3 c0, double r, uint32_t col) {
+          Vec3 v[3][6];
+          const double lat[3] = {-0.55, 0.15, 0.75};
+          for (int a = 0; a < 3; a++)
+            for (int i = 0; i < 6; i++) {
+              const double t = i * 1.0471976 + a * 0.5 + rot, rr = r * (0.78 + 0.4 * rnd());
+              const double cl = std::cos(lat[a]);
+              v[a][i] = {c0.x + std::cos(t) * cl * rr, c0.y + std::sin(lat[a]) * rr * 0.85, c0.z + std::sin(t) * cl * rr};
+            }
+          const Vec3 bot{c0.x, c0.y - r * 0.8, c0.z}, top{c0.x + (rnd() - 0.5) * r * 0.3, c0.y + r * (0.85 + 0.2 * rnd()), c0.z};
+          const uint32_t cb = shadeARGB(col, 0.72), cm = col, ct = shadeARGB(col, 1.12);
+          for (int i = 0; i < 6; i++) {
+            const int j = (i + 1) % 6;
+            Vec3 f0[3] = {v[0][i], v[0][j], bot}; outFace(f0, 3, cb, c0);
+            Vec3 f1[4] = {v[0][i], v[0][j], v[1][j], v[1][i]}; outFace(f1, 4, shadeARGB(col, 0.86), c0);
+            Vec3 f2[4] = {v[1][i], v[1][j], v[2][j], v[2][i]}; outFace(f2, 4, cm, c0);
+            Vec3 f3[3] = {v[2][i], v[2][j], top}; outFace(f3, 3, ct, c0);
+          }
+        };
+        if (o.kind == SCENE_PINE) {   // sapin : étages de branches en étoile, pointes qui retombent
+          limb({o.x, gy, o.z}, {o.x, gy + 300 * k, o.z}, 9 * k, 3 * k, 6, trunk);
+          const int LV = 7;
+          for (int l = 0; l < LV; l++) {
+            const double f = double(l) / (LV - 1);
+            const double y = gy + (55 + 235 * f) * k, R = (128 - 98 * f) * k * (0.9 + 0.2 * rnd());
+            const int M = 9;
+            Vec3 rim[18];
+            for (int i = 0; i < 2 * M; i++) {
+              const double t = rot + l * 0.37 + i * 3.14159265 / M;
+              const bool tip = !(i & 1);
+              const double rr = tip ? R * (0.9 + 0.2 * rnd()) : R * 0.55;
+              rim[i] = {o.x + std::cos(t) * rr, y - (tip ? 0.38 : 0.12) * R, o.z + std::sin(t) * rr};
+            }
+            const Vec3 apex{o.x, y + 0.5 * R, o.z}, under{o.x, y - 0.05 * R, o.z};
+            const uint32_t lc = shadeARGB(leaf, 0.82 + 0.25 * f);
+            for (int i = 0; i < 2 * M; i++) {
+              const int j = (i + 1) % (2 * M);
+              Vec3 t1[3] = {rim[i], rim[j], apex}; outFace(t1, 3, shadeARGB(lc, (i & 1) ? 0.9 : 1.05), under);
+              Vec3 t2[3] = {rim[i], rim[j], under}; outFace(t2, 3, shadeARGB(lc, 0.55), apex);
+            }
+          }
+          Vec3 tipTop[3] = {{o.x - 8 * k, gy + 300 * k, o.z}, {o.x + 8 * k, gy + 300 * k, o.z}, {o.x, gy + 345 * k, o.z}};
+          face(tipTop, 3, shadeARGB(leaf, 1.05));
+        } else {   // feuillu : tronc effilé, branches maîtresses, houppier de touffes
+          const double hTop = (185 + 30 * rnd()) * k;
+          limb({o.x, gy, o.z}, {o.x, gy + hTop, o.z}, 13 * k, 7 * k, 7, trunk);
+          const Vec3 crown{o.x, gy + 255 * k, o.z};
+          const int NB = 4;
+          for (int b = 0; b < NB; b++) {
+            const double t = rot + b * 6.2831853 / NB + rnd() * 0.6, y0 = gy + (110 + 60 * rnd()) * k;
+            limb({o.x, y0, o.z}, {o.x + std::cos(t) * 80 * k, y0 + 95 * k, o.z + std::sin(t) * 80 * k}, 6 * k, 3 * k, 5, trunk);
+          }
+          clump(crown, 108 * k, shadeARGB(leaf, 0.9));
+          const int NC = 13 + int(rnd() * 3);
+          for (int i = 0; i < NC; i++) {
+            const double t = rot + i * 2.3999632, el = -0.6 + 1.5 * rnd();
+            const double cr = std::cos(el);
+            Vec3 cc{crown.x + std::cos(t) * cr * 96 * k, crown.y + std::sin(el) * 105 * k, crown.z + std::sin(t) * cr * 96 * k};
+            const double lite = 0.88 + 0.28 * (std::sin(el) * 0.5 + 0.5) + 0.08 * (rnd() - 0.5);   // dessus plus éclairé
+            clump(cc, (58 + 28 * rnd()) * k, shadeARGB(leaf, lite));
+          }
+        }
+      } else if (o.kind == SCENE_PINE) {   // sapin : cônes empilés
         const double L[3][3] = {{55, 125, 160}, {150, 98, 145}, {240, 68, 140}};
         for (int l = farLod ? 1 : 0; l < 3; l++) {
           Vec3 v[8]; ring(gy + L[l][0] * k, L[l][1] * k * (farLod ? 1.25 : 1), v, rot + l * 0.4);
