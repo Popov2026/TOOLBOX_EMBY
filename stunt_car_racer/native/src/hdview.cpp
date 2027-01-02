@@ -1397,6 +1397,64 @@ void HdView::drawWorld(const Camera &c, int track, uint32_t *out, int W, int H, 
       { Vec3 q[4] = {V(a0, s0), V(a1, s1), V(a1, h1), V(a0, h0)}; r3d_.polyFar(q, 4, shadeARGB(snow, std::min(1.05, lit)), 1.5e-12f); }
     }
   }
+  if (P.ultra && Renderer3D::gpu()) {   // Ultra : collines fines (relief fractal), dégradé de brume, champs et haies, forêts sur les crêtes
+    auto hsh = [](uint32_t x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; };
+    const int NS = 256;
+    auto H = [&](int l, int j) {   // hauteur lissée + détail sur 3 octaves
+      const double u = j * 64.0 / NS;
+      const int i0 = int(std::floor(u)) % 64; const double f = u - std::floor(u), sm = f * f * (3 - 2 * f);
+      double h = HILLS.h[l][i0] + (HILLS.h[l][i0 + 1] - HILLS.h[l][i0]) * sm;
+      const double a = j * 2 * PI / NS;
+      h += 0.0045 * std::sin(a * 23 + l * 1.7) * std::sin(a * 9 + 0.4) + 0.0022 * std::sin(a * 61 + l * 3.1) + 0.0009 * std::sin(a * 157 + l);
+      return std::max(0.003, h);
+    };
+    static const uint32_t FIELD[5] = {0xff78a84au, 0xff4d7f38u, 0xffc2ad58u, 0xff8fb450u, 0xff9a8a4eu};
+    for (int l = 1; l >= 0; l--) {
+      const double k = l ? 1.25 : 1, depth = l ? 2e-12 : 3e-12;
+      const uint32_t base = l ? toward(0xff5a8a6cu, FOG, 0.5) : toward(0xff4a8048u, FOG, 0.22);   // proche : moins voilée
+      for (int j = 0; j < NS; j++) {
+        const double a0 = j * 2 * PI / NS, a1 = (j + 1) * 2 * PI / NS, h0 = H(l, j) * k, h1 = H(l, j + 1) * k;
+        auto V = [&](double a, double h) { return Vec3{c.pos.x + std::sin(a) * dist, gy + h * dist, c.pos.z + std::cos(a) * dist}; };
+        const double lit = std::clamp(1 + 14 * (h0 - h1) * std::cos(a0 - 0.8), 0.8, 1.22);   // pente tournée vers le soleil plus claire
+        const uint32_t flank = shadeARGB(base, lit);
+        const int NBd = 6;   // dégradé : pied voilé de brume -> crête nette et claire
+        for (int b = 0; b < NBd; b++) {
+          const double y0 = double(b) / NBd, y1 = double(b + 1) / NBd, m = (y0 + y1) * 0.5;
+          const uint32_t cb = shadeARGB(toward(flank, FOG, (l ? 0.4 : 0.32) * (1 - m) * (1 - m)), 0.94 + 0.12 * m);
+          Vec3 q[4] = {V(a0, h0 * y0), V(a1, h1 * y0), V(a1, h1 * y1), V(a0, h0 * y1)};
+          r3d_.polyFar(q, 4, cb, float(depth));
+        }
+        if (l == 0) {
+          // champs en patchwork sur le flanc, séparés par des haies sombres
+          for (int row = 0; row < 2; row++) {
+            const uint32_t hf = hsh(uint32_t(j / 2 + row * 1000) * 2654435761u + 77u);
+            if ((hf & 7) < 2) continue;
+            const double fy0 = 0.3 + row * 0.24 + 0.03 * ((hf >> 8) & 3) / 3.0, fy1 = fy0 + 0.2;
+            const uint32_t fc = toward(shadeARGB(FIELD[(hf >> 4) % 5], lit), FOG, 0.2 * (1 - fy0));
+            Vec3 q[4] = {V(a0, h0 * fy0), V(a1, h1 * fy0), V(a1, h1 * fy1), V(a0, h0 * fy1)};
+            r3d_.polyFar(q, 4, fc, float(depth * 1.01));
+            const uint32_t hedge = toward(0xff2f4a28u, FOG, 0.25);
+            Vec3 hq[4] = {V(a0, h0 * fy1), V(a1, h1 * fy1), V(a1, h1 * fy1 + 0.0004), V(a0, h0 * fy1 + 0.0004)};
+            r3d_.polyFar(hq, 4, hedge, float(depth * 1.015));
+            if (j % 2 == 0) { Vec3 vq[4] = {V(a0, h0 * fy0), V(a0 + 0.0006, h0 * fy0), V(a0 + 0.0006, h0 * fy1), V(a0, h0 * fy1)}; r3d_.polyFar(vq, 4, hedge, float(depth * 1.015)); }
+          }
+        }
+        // forêts : dents sombres qui suivent la crête, par bosquets (les deux couches)
+        const uint32_t hb = hsh(uint32_t(j / 6 + l * 500) * 40503u + 991u);
+        if ((hb % 10) < 6) {
+          const uint32_t tc = toward(0xff24422au, FOG, l ? 0.5 : 0.28);
+          const int NT = 3;
+          for (int t = 0; t < NT; t++) {
+            const double ta = a0 + (a1 - a0) * t / NT, tb = a0 + (a1 - a0) * (t + 1) / NT;
+            const double ha = h0 + (h1 - h0) * t / NT, hbb = h0 + (h1 - h0) * (t + 1) / NT;
+            const double top = 0.0028 + 0.0026 * ((hsh(uint32_t(j * 3 + t + l * 7919)) & 255) / 255.0);
+            Vec3 q[5] = {V(ta, ha * 0.9), V(tb, hbb * 0.9), V(tb, hbb + 0.0012), V((ta + tb) * 0.5, (ha + hbb) * 0.5 + top * (l ? 0.7 : 1)), V(ta, ha + 0.0012)};
+            r3d_.polyFar(q, 5, shadeARGB(tc, 0.9 + 0.2 * (t & 1)), float(depth * 1.02));
+          }
+        }
+      }
+    }
+  } else
   for (int l = 1; l >= 0; l--) {
     for (int i = 0; i < 64; i++) {
       double a0 = i / 64.0 * 2 * PI, a1 = (i + 1) / 64.0 * 2 * PI, k = l ? 1.25 : 1;
