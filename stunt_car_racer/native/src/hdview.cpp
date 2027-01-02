@@ -800,6 +800,11 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
     const double along = dx * fwx + dz * fwz, side = std::fabs(dx * fwz - dz * fwx);
     if (along < -rad || side > along * 1.9 + rad * 1.5) continue;   // derrière la caméra ou hors du champ
     const uint32_t sd = o.seed;
+#ifdef __EMSCRIPTEN__
+    constexpr double HDCAR_DIST = 4500;
+#else
+    constexpr double HDCAR_DIST = 8000;
+#endif
     if (o.kind == SCENE_CAR) {   // voiture garée : caisse, habitacle vitré, 4 roues, ombre
       static const uint32_t BODY[8] = {0xffc0262au, 0xff2050b0u, 0xffe8e8e4u, 0xffe0b020u, 0xff2a7a3cu, 0xffa8acb0u, 0xff26282cu, 0xffd86018u};
       const double k = o.size, hx = o.fx, hz = o.fz, sx = hz, sz = -hx;   // avant, côté
@@ -814,7 +819,7 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
         }
         r3d_.polyAlpha(sh, 4, 0xff000000u, 0.3f);
       }
-      if (dist < 14000)
+      if (dist < 14000 && !(params.ultra && Renderer3D::gpu() && dist < HDCAR_DIST))
         for (int i = 0; i < 4; i++) {   // roues
           const double a = (i & 1 ? 1 : -1) * L * 0.32, b = (i & 2 ? 1 : -1) * Wd * 0.44;
           box(o.x + hx * a + sx * b, o.z + hz * a + sz * b, hx, hz, 17 * k, 9 * k, gy, gy + 34 * k, 0xff141414u);
@@ -831,6 +836,88 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
         const int F[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
         for (int f = 0; f < 6; f++) { Vec3 pp[4] = {q[F[f][0]], q[F[f][1]], q[F[f][2]], q[F[f][3]]}; face(pp, 4, f == 1 ? top : side); }
       };
+#ifdef __EMSCRIPTEN__
+      const bool hdCar = params.ultra && Renderer3D::gpu() && dist < HDCAR_DIST;
+#else
+      const bool hdCar = params.ultra && Renderer3D::gpu() && dist < HDCAR_DIST;
+#endif
+      if (hdCar) {   // Ultra de près : voiture détaillée (modèle maison)
+        auto W = [&](double a, double b, double y) { return Vec3{o.x + hx * a - hz * b, y, o.z + hz * a + hx * b}; };   // a : vers l'avant, b : côté
+        auto F = [&](Vec3 *q, int n, uint32_t col) { face(q, n, col); };
+        const double yS = gy + 13 * k, yB = gy + 44 * k, yW = gy + 50 * k, yR = gy + 80 * k;
+        const double aF = L / 2, aR = -L / 2, hb = Wd / 2;
+        // caisse basse : profil en 6 points (pare-chocs arrondis, capot plongeant)
+        struct PP { double a, y; };
+        const PP prof[8] = {{aR + 2 * k, yS}, {aF - 2 * k, yS}, {aF, yS + 14 * k}, {aF - 4 * k, yB - 6 * k}, {aF - 46 * k, yB},
+                            {aR + 24 * k, yB + 2 * k}, {aR + 2 * k, yB - 2 * k}, {aR, yS + 14 * k}};
+        for (int i = 0; i < 8; i++) {   // panneaux qui font le tour du profil
+          const PP &p0 = prof[i], &p1 = prof[(i + 1) % 8];
+          const double ny = p1.a - p0.a, na = -(p1.y - p0.y);   // normale du segment dans le plan (a, y)
+          const double lit = std::clamp(0.82 + 0.25 * (ny / std::max(1e-6, std::hypot(na, ny))), 0.7, 1.12);
+          Vec3 q[4] = {W(p0.a, -hb + 3 * k, p0.y), W(p1.a, -hb + 3 * k, p1.y), W(p1.a, hb - 3 * k, p1.y), W(p0.a, hb - 3 * k, p0.y)};
+          F(q, 4, shadeARGB(body, lit));
+        }
+        for (int sg = -1; sg <= 1; sg += 2) {   // flancs : polygone du profil, légèrement rentré en haut
+          Vec3 q[8];
+          for (int i = 0; i < 8; i++) q[i] = W(prof[i].a, sg * (prof[i].y > yS + 20 * k ? hb - 3 * k : hb), prof[i].y);
+          if (sg < 0) std::reverse(q, q + 8);
+          F(q, 8, shadeARGB(body, 0.9));
+          // baguette de bas de caisse et passages de roues sombres
+          Vec3 r[4] = {W(aR + 20 * k, sg * (hb + 0.5), yS + 2 * k), W(aF - 20 * k, sg * (hb + 0.5), yS + 2 * k), W(aF - 20 * k, sg * (hb + 0.5), yS + 7 * k), W(aR + 20 * k, sg * (hb + 0.5), yS + 7 * k)};
+          if (sg < 0) std::reverse(r, r + 4);
+          F(r, 4, 0xff26282au);
+        }
+        // habitacle : pare-brise incliné, lunette, vitres latérales, toit ; montants couleur caisse
+        const double wf0 = aF - 46 * k, wf1 = aF - 80 * k, wr1 = aR + 46 * k, wr0 = aR + 24 * k, hc = hb - 7 * k, hr = hb - 11 * k;
+        { Vec3 q[4] = {W(wf0, -hc, yB), W(wf0, hc, yB), W(wf1, hr, yR), W(wf1, -hr, yR)}; F(q, 4, 0xff3c4a58u); }   // pare-brise
+        { Vec3 q[4] = {W(wr0, hc, yB + 2 * k), W(wr0, -hc, yB + 2 * k), W(wr1, -hr, yR), W(wr1, hr, yR)}; F(q, 4, 0xff34404cu); }   // lunette
+        { Vec3 q[4] = {W(wf1, -hr, yR), W(wf1, hr, yR), W(wr1, hr, yR), W(wr1, -hr, yR)}; std::reverse(q, q + 4); F(q, 4, shadeARGB(body, 1.1)); }   // toit
+        for (int sg = -1; sg <= 1; sg += 2) {
+          Vec3 q[4] = {W(wr0, sg * hc, yB + 2 * k), W(wf0, sg * hc, yB), W(wf1, sg * hr, yR), W(wr1, sg * hr, yR)};
+          if (sg < 0) std::reverse(q, q + 4);
+          F(q, 4, 0xff2c3640u);   // vitres latérales
+          const double am = (wf0 + wr0) * 0.5 - 4 * k, amT = (wf1 + wr1) * 0.5;   // montant central
+          Vec3 bp[4] = {W(am - 3 * k, sg * (hc + 0.6), yB + 1 * k), W(am + 3 * k, sg * (hc + 0.6), yB + 1 * k), W(amT + 3 * k, sg * (hr + 0.6), yR), W(amT - 3 * k, sg * (hr + 0.6), yR)};
+          if (sg < 0) std::reverse(bp, bp + 4);
+          F(bp, 4, shadeARGB(body, 0.85));
+          // rétroviseur
+          const Vec3 m = W(wf0 - 4 * k, sg * (hb + 5 * k), yB + 6 * k);
+          box(m.x, m.z, hx, hz, 4 * k, 5 * k, m.y - 4 * k, m.y + 4 * k, shadeARGB(body, 0.8));
+        }
+        // calandre, pare-chocs, plaques
+        { Vec3 q[4] = {W(aF + 0.6, hb * 0.5, yS + 16 * k), W(aF + 0.6, -hb * 0.5, yS + 16 * k), W(aF - 2 * k, -hb * 0.5, yS + 24 * k), W(aF - 2 * k, hb * 0.5, yS + 24 * k)}; F(q, 4, 0xff1c1e22u); }
+        for (int sg = -1; sg <= 1; sg += 2) {
+          const double ab = sg > 0 ? aF + 1 : aR - 1;
+          const Vec3 b = W(ab, 0, 0); box(b.x, b.z, hx, hz, 3 * k, hb - 2 * k, yS - 1 * k, yS + 7 * k, 0xff2a2c30u);
+          Vec3 pl[4] = {W(ab + sg * 3.5 * k, hb * 0.28, yS + 8 * k), W(ab + sg * 3.5 * k, -hb * 0.28, yS + 8 * k), W(ab + sg * 3.5 * k, -hb * 0.28, yS + 15 * k), W(ab + sg * 3.5 * k, hb * 0.28, yS + 15 * k)};
+          if (sg < 0) std::reverse(pl, pl + 4);
+          F(pl, 4, sg > 0 ? 0xfff0f0ecu : 0xfff0d040u);
+        }
+        // roues rondes : pneu (10 facettes), flanc, jante claire
+        for (int i = 0; i < 4; i++) {
+          const double wa = (i & 1 ? 1 : -1) * L * 0.31, sg = (i & 2) ? 1 : -1, rw = 17 * k, yc = gy + rw;
+          const double b0 = sg * (hb - 9 * k), b1 = sg * (hb + 1 * k);
+          Vec3 ro[10], ri[10];
+          for (int e = 0; e < 10; e++) { const double t = e * 2 * PI / 10; ro[e] = W(wa + std::cos(t) * rw, b1, yc + std::sin(t) * rw); ri[e] = W(wa + std::cos(t) * rw, b0, yc + std::sin(t) * rw); }
+          for (int e = 0; e < 10; e++) { Vec3 q[4] = {ri[e], ro[e], ro[(e + 1) % 10], ri[(e + 1) % 10]}; if (sg < 0) std::reverse(q, q + 4); F(q, 4, 0xff18181au); }
+          Vec3 fl[10]; for (int e = 0; e < 10; e++) fl[e] = sg > 0 ? ro[e] : ro[9 - e];
+          F(fl, 10, 0xff202022u);
+          Vec3 jr[8];
+          for (int e = 0; e < 8; e++) { const double t = e * 2 * PI / 8; jr[sg > 0 ? e : 7 - e] = W(wa + std::cos(t) * rw * 0.6, b1 + sg * 0.8, yc + std::sin(t) * rw * 0.6); }
+          F(jr, 8, 0xffb8bcc2u);
+        }
+        // phares et feux
+        for (int sg = -1; sg <= 1; sg += 2)
+          for (int e = -1; e <= 1; e += 2) {
+            const double a = sg > 0 ? aF + 0.8 : aR - 0.8;
+            Vec3 lq[4] = {W(a, e * hb * 0.55 - 7 * k, yS + 17 * k), W(a, e * hb * 0.55 + 7 * k, yS + 17 * k), W(a - sg * 2 * k, e * hb * 0.55 + 7 * k, yS + 24 * k), W(a - sg * 2 * k, e * hb * 0.55 - 7 * k, yS + 24 * k)};
+            if (e * sg < 0) std::reverse(lq, lq + 4);
+            Vec3 nr = normal(lq, 4);
+            if (nr.x * hx * sg + nr.z * hz * sg < 0) std::reverse(lq, lq + 4);
+            F(lq, 4, sg > 0 ? 0xfff4f0d8u : 0xffc01818u);
+          }
+        continue;
+      }
       prism(0, L / 2, Wd / 2, 0, L / 2 - 4 * k, Wd / 2 - 2 * k, gy + 14 * k, gy + 46 * k, body, body);   // caisse
       prism(-L * 0.06, L * 0.27, Wd * 0.45, -L * 0.1, L * 0.17, Wd * 0.4, gy + 46 * k, gy + 82 * k, glass, body);   // habitacle vitré, toit
       if (dist < 9000)
@@ -1267,6 +1354,55 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
           r3d_.poly(q, 4, night ? 0xfffff6e0u : 0xffb8c0c8u);
           if (night) r3d_.setEmissive(false);
           r3d_.addLight(P(a, -520, gy + 90), 1400);   // éclaire la piste devant la tribune (la nuit), pas la tribune elle-même
+        }
+      }
+#ifdef __EMSCRIPTEN__
+      if (params.ultra && Renderer3D::gpu() && dist < 9000) {
+#else
+      if (params.ultra && Renderer3D::gpu() && dist < 16000) {
+#endif
+        // parking derrière la tribune (mêmes places que les voitures de scenery.cpp) : enrobé, marquage, bordure, lampadaires
+        const int rowsP = 1 + std::clamp(params.density, 1, 4) / 2;
+        const double pa = 720, pd0 = 1100 - 240, pd1 = 1100 + (rowsP - 1) * 420 + 240;
+        bool clearP = true;
+        for (const Section &se : tracks_[track & 7].secs) {
+          const double mx = (se.lx + se.rx) * 0.5, mz = (se.lz + se.rz) * 0.5;
+          const double hw = 0.5 * std::hypot(se.lx - se.rx, se.lz - se.rz);
+          const double ra = (mx - o.x) * ax + (mz - o.z) * az, rd = -((mx - o.x) * fx + (mz - o.z) * fz);
+          if (std::fabs(ra) < pa + hw + 60 && rd > pd0 - hw - 60 && rd < pd1 + hw + 60) { clearP = false; break; }
+        }
+        if (clearP) {
+          const double yp = gy + 2.5;
+          const uint32_t asph = 0xff4a4d52u, paint = 0xffe8e8e0u, curb = 0xffb4b2aau;
+          { Vec3 q[4] = {P(-pa, pd0, yp), P(pa, pd0, yp), P(pa, pd1, yp), P(-pa, pd1, yp)}; r3d_.poly(q, 4, asph); }
+          for (int r = 0; r < rowsP; r++) {
+            const double dm = 1100 + r * 420, e0 = dm - 190, e1 = dm + 190;
+            for (int k = 0; k <= 6; k++) {   // lignes de séparation des places
+              const double la = -690 + k * 230;
+              Vec3 q[4] = {P(la - 4, e0, yp + 0.6), P(la + 4, e0, yp + 0.6), P(la + 4, e1, yp + 0.6), P(la - 4, e1, yp + 0.6)};
+              r3d_.poly(q, 4, paint);
+            }
+            const double eb = (r & 1) ? e0 : e1;   // ligne de fond de place
+            Vec3 q[4] = {P(-690, eb - 4, yp + 0.6), P(690, eb - 4, yp + 0.6), P(690, eb + 4, yp + 0.6), P(-690, eb + 4, yp + 0.6)};
+            r3d_.poly(q, 4, paint);
+          }
+          // bordures béton sur le pourtour
+          { const Vec3 b = P(0, pd0, 0); box(b.x, b.z, ax, az, pa, 7, gy, gy + 12, curb); }
+          { const Vec3 b = P(0, pd1, 0); box(b.x, b.z, ax, az, pa, 7, gy, gy + 12, curb); }
+          for (int sg = -1; sg <= 1; sg += 2) { const Vec3 b = P(sg * pa, (pd0 + pd1) / 2, 0); box(b.x, b.z, ax, az, 7, (pd1 - pd0) / 2, gy, gy + 12, curb); }
+          // lampadaires : mât, crosse, tête ; allumés la nuit
+          const bool night = elevNow_ < -3;
+          for (int i = -1; i <= 1; i++) {
+            const double la = i * 700, ld = pd1 - 30;   // au fond du parking, crosse tournée vers les voitures (loin du mur de la tribune)
+            { const Vec3 b = P(la, ld, 0); box(b.x, b.z, ax, az, 5, 5, gy, gy + 430, 0xff8c9096u); }
+            { const Vec3 b = P(la, ld - 45, 0); box(b.x, b.z, ax, az, 3, 48, gy + 424, gy + 432, 0xff8c9096u); }
+            { const Vec3 b = P(la, ld - 90, 0); box(b.x, b.z, ax, az, 18, 26, gy + 416, gy + 430, 0xff3a3e44u); }
+            Vec3 lq[4] = {P(la - 15, ld - 114, gy + 415), P(la + 15, ld - 114, gy + 415), P(la + 15, ld - 66, gy + 415), P(la - 15, ld - 66, gy + 415)};
+            if (night) r3d_.setEmissive(true);
+            r3d_.poly(lq, 4, night ? 0xfffff0c8u : 0xffb0b6bcu);
+            if (night) r3d_.setEmissive(false);
+            if (night) r3d_.addLight(P(la, ld - 110, gy + 160), 420);
+          }
         }
       }
       if (params.ultra && dist < 30000) {
@@ -1940,6 +2076,12 @@ void HdView::drawGrass(const Camera &c, const Track &tr, double gy) {
           const double hl = o.len * 0.5;
           clearDisc(o.x - lx * hl, o.z - lz * hl, o.x + lx * hl, o.z + lz * hl, r);
           clearDisc(o.x - lx * hl - o.fx * back, o.z - lz * hl - o.fz * back, o.x + lx * hl - o.fx * back, o.z + lz * hl - o.fz * back, r);
+          if (o.kind == SCENE_STAND) {   // parking Ultra derrière la tribune (voir drawScenery) : pas d'herbe sur l'enrobé
+            const int rowsP = 1 + std::clamp(params.density, 1, 4) / 2;
+            const double pd0 = 1100 - 240, pd1 = 1100 + (rowsP - 1) * 420 + 240;
+            for (double d = pd0 + 60; d <= pd1 - 60 + 1; d += 120)
+              clearDisc(o.x - lx * 720 - o.fx * d, o.z - lz * 720 - o.fz * d, o.x + lx * 720 - o.fx * d, o.z + lz * 720 - o.fz * d, 110);
+          }
         }
       }
     for (int pass = 0; pass < 3; pass++) {   // bords adoucis : l'herbe se raréfie avant la route
