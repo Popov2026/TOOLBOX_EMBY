@@ -35,6 +35,7 @@ class Gpu3D : public GpuBackend {
   unsigned tex_[5] = {}, fbo_[2] = {}, color_[2] = {}, depth_ = 0;
   unsigned msFbo_ = 0, msColor_ = 0, msDepth_ = 0;   // anticrénelage matériel (MSAA) : scène rendue ici puis résolue
   int msaa_ = 0;
+  bool aniso_ = false;   // filtrage anisotrope des textures
   // post-traitement : profondeur lisible, halo lumineux au quart de la résolution, caméra précédente
   unsigned progBright_ = 0, progBlur_ = 0, progPost_ = 0, bloomFbo_[2] = {}, bloomTex_[2] = {};
   int BW_ = 0, BH_ = 0;

@@ -293,16 +293,37 @@ float sunShadow(vec3 w) {
   if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0 || d >= 1.0) return 0.0;
   vec2 ts = 1.0 / vec2(textureSize(uShadow, 0));
   float bias = 0.0009, s = 0.0;
-  for (int y = -2; y <= 2; y++)
-    for (int x = -2; x <= 2; x++)
-      s += texture(uShadow, uv + vec2(float(x), float(y)) * ts * 1.25).r < d - bias ? 1.0 : 0.0;
-  s /= 25.0;
+  // ombres douces à pénombre variable (PCSS) : nettes au contact de l'objet, floues loin de lui
+  // 1) recherche des obstacles autour du point : profondeur moyenne de ce qui cache le soleil
+  float rot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;   // tourne le motif par pixel
+  mat2 R = mat2(cos(rot), sin(rot), -sin(rot), cos(rot));
+  float blk = 0.0, nb = 0.0;
+  for (int i = 0; i < 12; i++) {
+    float r = sqrt((float(i) + 0.5) / 12.0), a = float(i) * 2.3999632;   // spirale (angle d'or)
+    vec2 o = R * vec2(cos(a), sin(a)) * r * ts * 24.0;
+    float z = texture(uShadow, uv + o).r;
+    if (z < d - bias) { blk += z; nb += 1.0; }
+  }
+  if (nb < 0.5) s = 0.0;
+  else {
+    blk /= nb;
+    // 2) largeur de pénombre : distance obstacle -> sol (unités du monde) fois la taille apparente du soleil
+    float dist = (d - blk) * 2.0 * uShadowDepth;
+    float pen = clamp(dist * 0.035 / (2.0 * uShadowBox.w), ts.x * 0.7, ts.x * 22.0);
+    for (int i = 0; i < 24; i++) {
+      float r = sqrt((float(i) + 0.5) / 24.0), a = float(i) * 2.3999632;
+      vec2 o = R * vec2(cos(a), sin(a)) * r * pen;
+      s += texture(uShadow, uv + o).r < d - bias - pen * 0.15 ? 1.0 : 0.0;   // biais élargi avec le flou (pas d'acné)
+    }
+    s /= 24.0;
+  }
   vec2 e = min(uv, 1.0 - uv);
   return s * clamp(min(e.x, e.y) * 12.0, 0.0, 1.0);   // fondu au bord de la carte
 }
 uniform vec4 uFog;         // brume (mode Ultra) : couleur, distance caractéristique ; uFogMax = 0 : aucune
 uniform float uFogMax;
 uniform sampler2D uTex[4]; // sol (plaques), sol (détail), route, murs
+uniform float uAniso;      // 1 : filtrage anisotrope matériel disponible
 out vec4 oColor;
 
 uint hash2(int x, int y, uint seed) {
@@ -328,6 +349,11 @@ float mip(int t, float u, float v, float foot) {
   float l = foot > 1.0 ? ceil(log2(foot)) : 0.0;
   l = min(l, 8.0);
   vec2 uv = vec2(u, v) / 256.0;
+  if (uAniso > 0.5 && t >= 2) {   // route et murs : vraies dérivées écran, filtrage anisotrope matériel (net au loin, vu en rasant)
+    vec2 gx = dFdx(uv), gy = dFdy(uv);   // (pas le sol : sa répétition dessinerait un quadrillage)
+    if (t == 2) return textureGrad(uTex[2], uv, gx, gy).r;
+    return textureGrad(uTex[3], uv, gx, gy).r;
+  }
   if (t == 0) return textureLod(uTex[0], uv, l).r;
   if (t == 1) return textureLod(uTex[1], uv, l).r;
   if (t == 2) return textureLod(uTex[2], uv, l).r;
@@ -1422,6 +1448,16 @@ bool Gpu3D::build(std::string &err) {
     p_glEnableVertexAttribArray(GLuint(a));
     off += sizes[a];
   }
+  // filtrage anisotrope (16x si la carte le permet) : extension quasi universelle
+  float aniso = 0.f;
+#ifdef __EMSCRIPTEN__
+  if (emscripten_webgl_enable_extension(webCtx_, "EXT_texture_filter_anisotropic")) glGetFloatv(0x84FF, &aniso);
+#else
+  if (SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic") || SDL_GL_ExtensionSupported("GL_ARB_texture_filter_anisotropic")) glGetFloatv(0x84FF, &aniso);
+#endif
+  aniso = std::min(aniso, 16.f);
+  while (glGetError() != GL_NO_ERROR) {}
+  aniso_ = aniso > 1.f;
   // textures de bruit, avec leurs niveaux de mip-map
   glGenTextures(5, tex_);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -1438,10 +1474,11 @@ bool Gpu3D::build(std::string &err) {
     }
     glTexParameteri(GL_TEXTURE_2D, K_LOD_BASE, 0);
     glTexParameteri(GL_TEXTURE_2D, K_LEVEL_MAX, GLint(lv.size()) - 1);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, 0x2703 /* GL_LINEAR_MIPMAP_LINEAR : trilinéaire, pas de bandes */);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    if (aniso > 1.f) glTexParameterf(GL_TEXTURE_2D, 0x84FE /* MAX_ANISOTROPY */, aniso);   // sol et route nets jusqu'au loin, vus en rasant
   }
   p_glUseProgram(progPoly_);
   for (int t = 0; t < 4; t++) {
@@ -1715,6 +1752,7 @@ bool Gpu3D::render(const Renderer3D &r, uint32_t *out) {
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uShadowK"), shadowK);
   const float cloudSh[3] = {r.post_ ? float(std::max(1e-3, r.skyT_)) : 0.f, float(r.rain_), r.storm_ ? 1.f : 0.f};
   p_glUniform3f(p_glGetUniformLocation(progPoly_, "uCloudSh"), cloudSh[0], cloudSh[1], cloudSh[2]);
+  p_glUniform1f(p_glGetUniformLocation(progPoly_, "uAniso"), aniso_ ? 1.f : 0.f);
   p_glUniform1f(p_glGetUniformLocation(progPoly_, "uFogMax"), r.fog_ ? float(r.fogMax_) : 0.f);
   for (int t = 0; t < 4; t++) { p_glActiveTexture(K_TEX0 + GLenum(t)); glBindTexture(GL_TEXTURE_2D, tex_[t]); }
   const GLint uTrans = p_glGetUniformLocation(progPoly_, "uTrans");
