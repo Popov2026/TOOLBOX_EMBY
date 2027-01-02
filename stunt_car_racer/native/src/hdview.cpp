@@ -1006,6 +1006,14 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
       auto P = [&](double a, double depth, double y) { return Vec3{o.x + ax * a - fx * depth, y, o.z + az * a - fz * depth}; };
       static const uint32_t SEATS[4] = {0xff2456b8u, 0xffd8d8d4u, 0xffd06a1cu, 0xff2f8a46u};   // Ultra : sièges colorés
       const uint32_t concrete = params.ultra ? 0xffb4aea2u : 0xffa6a39cu, dark = params.ultra ? SEATS[sd % 4] : 0xff74716cu;
+#ifdef __EMSCRIPTEN__
+      const bool hdStand = params.ultra && Renderer3D::gpu() && dist < 9000;   // Ultra de près : escaliers, charpente, balustrade
+#else
+      const bool hdStand = params.ultra && Renderer3D::gpu() && dist < 15000;
+#endif
+      const int NA = !hdStand ? 0 : L > 900 ? 3 : 1;
+      const double AW = 40;   // demi-largeur d'un escalier
+      auto aisleAt = [&](int k) { return -hl + L * (k + 1) / (NA + 1); };
       { Vec3 q[4] = {P(-hl, 0, gy), P(hl, 0, gy), P(hl, 0, base), P(-hl, 0, base)}; face(q, 4, dark); }   // muret avant
       for (int r = 0; r < R; r++) {
         const double y = base + r * RISE, d0 = r * D, d1 = d0 + D;
@@ -1017,7 +1025,16 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
             const double a0 = -hl + 10 + (L - 20) * k / NS, a1 = -hl + 10 + (L - 20) * (k + 1) / NS;
             const double ph = std::fmod(T * 0.6 + (sd % 7) * 0.13, 1.0) * (L + 900) - 450 - hl;   // front de vague
             const double lift = 26 * std::exp(-std::pow(((a0 + a1) * 0.5 - ph) / 260, 2));
-            Vec3 q[4] = {P(a0, d0 + 40, y + lift), P(a1, d0 + 40, y + lift), P(a1, d0 + 40, y + 58 + lift), P(a0, d0 + 40, y + 58 + lift)};
+            double s0 = a0, s1 = a1;   // escaliers : le public s'interrompt
+            bool skip = false;
+            for (int q = 0; q < NA; q++) {
+              const double ac = aisleAt(q);
+              if (s1 <= ac - AW || s0 >= ac + AW) continue;
+              if (s0 >= ac - AW && s1 <= ac + AW) { skip = true; break; }
+              if (s0 < ac - AW) s1 = ac - AW; else s0 = ac + AW;
+            }
+            if (skip || s1 - s0 < 8) continue;
+            Vec3 q[4] = {P(s0, d0 + 40, y + lift), P(s1, d0 + 40, y + lift), P(s1, d0 + 40, y + 58 + lift), P(s0, d0 + 40, y + 58 + lift)};
             TexInfo t; t.kind = TEX_CROWD; t.o = P(-hl + 10, d0 + 40, y + lift); t.u = {ax, 0, az}; t.v = {0, 1, 0};
             t.r = double(r * 131 + sd % 997);
             Vec3 nr = normal(q, 4);
@@ -1059,6 +1076,60 @@ void HdView::drawScenery(const Camera &c, int track, double hs) {
         const double a = -hl + 20 + i * (L - 40) / 3;
         Vec3 pp = P(a, -40, 0);
         box(pp.x, pp.z, ax, az, 8, 8, gy, yF - 14, 0xff8e8e8eu);
+      }
+      if (hdStand) {
+        const uint32_t metal = 0xffa4a9b0u, steel = 0xff7c838cu, stepC = 0xffc9c3b6u, roofSteel = 0xff3e434au;
+        auto thin = [&](Vec3 a0, Vec3 a1, Vec3 b1, Vec3 b0, uint32_t col) { Vec3 q[4] = {a0, a1, b1, b0}; r3d_.poly(q, 4, col); };   // deux faces
+        // escaliers : demi-marches en béton clair, main courante au milieu
+        for (int k = 0; k < NA; k++) {
+          const double ac = aisleAt(k), e0 = ac - AW, e1 = ac + AW;
+          for (int r = 0; r + 1 < R; r++) {
+            const double y = base + r * RISE, d0 = r * D;
+            for (int h = 0; h < 2; h++) {
+              const double yy = y + h * RISE * 0.5, dd = d0 + D * (0.5 + 0.5 * h);
+              { Vec3 q[4] = {P(e0, dd - D * 0.5, yy + RISE * 0.5), P(e0, dd, yy + RISE * 0.5), P(e1, dd, yy + RISE * 0.5), P(e1, dd - D * 0.5, yy + RISE * 0.5)}; face(q, 4, stepC); }   // marche
+              { Vec3 q[4] = {P(e0, dd - D * 0.5, yy), P(e1, dd - D * 0.5, yy), P(e1, dd - D * 0.5, yy + RISE * 0.5), P(e0, dd - D * 0.5, yy + RISE * 0.5)}; face(q, 4, shadeARGB(stepC, 0.8)); }   // contremarche
+            }
+            for (int sg = -1; sg <= 1; sg += 2) {   // joues de l'escalier (cachent le bout des rangs)
+              const double e = ac + sg * AW;
+              thin(P(e, d0, y), P(e, d0 + D, y), P(e, d0 + D, y + RISE + 6), P(e, d0, y + RISE + 6), shadeARGB(concrete, 0.88));
+            }
+            if (r % 3 == 0) {   // poteau de main courante
+              const Vec3 pb = P(ac, d0 + D * 0.5, y + RISE * 0.5);
+              box(pb.x, pb.z, ax, az, 2.5, 2.5, pb.y, pb.y + 52, metal);
+            }
+          }
+          const double hr = 52;   // main courante : barre qui suit la pente
+          thin(P(ac - 2, D * 0.5, base + RISE * 0.5 + hr), P(ac - 2, (R - 1) * D, base + (R - 1) * RISE + hr),
+               P(ac - 2, (R - 1) * D, base + (R - 1) * RISE + hr + 5), P(ac - 2, D * 0.5, base + RISE * 0.5 + hr + 5), metal);
+          thin(P(ac - 3, D * 0.5, base + RISE * 0.5 + hr + 5), P(ac - 3, (R - 1) * D, base + (R - 1) * RISE + hr + 5),
+               P(ac + 3, (R - 1) * D, base + (R - 1) * RISE + hr + 5), P(ac + 3, D * 0.5, base + RISE * 0.5 + hr + 5), shadeARGB(metal, 1.15));
+        }
+        // balustrade devant le premier rang : poteaux, lisse haute, barreaux
+        const double yb = base + 48;
+        for (double a = -hl + 8; a <= hl - 8; a += 60) { const Vec3 pb = P(a, -6, 0); box(pb.x, pb.z, ax, az, 2.5, 2.5, base, yb, steel); }
+        thin(P(-hl, -6, yb), P(hl, -6, yb), P(hl, -6, yb + 6), P(-hl, -6, yb + 6), metal);
+        thin(P(-hl, -6, base + 22), P(hl, -6, base + 22), P(hl, -6, base + 25), P(-hl, -6, base + 25), steel);
+        // charpente : poutres en porte-à-faux sous le toit, jambes de force vers le mur du fond
+        const int NT = std::max(3, int(L / 260));
+        for (int i = 0; i <= NT; i++) {
+          const double a = -hl + L * i / NT;
+          const Vec3 f0 = P(a, -50, yF - 14), b0 = P(a, dB, yRoof - 14);
+          thin(f0, b0, P(a, dB, yRoof - 50), P(a, -50, yF - 24), roofSteel);   // âme de la poutre (plus haute au fond), à l'ombre du toit
+          const Vec3 s0 = P(a, dB, yRoof - 200), s1 = P(a, dB * 0.45, yRoof - 40);
+          thin(P(a - 3, dB, yRoof - 200), P(a - 3, dB * 0.45, yRoof - 40), P(a + 3, dB * 0.45, yRoof - 40), P(a + 3, dB, yRoof - 200), roofSteel);   // jambe de force
+          (void)s0; (void)s1;
+        }
+        // panne longitudinale à mi-profondeur
+        thin(P(-hl, dB * 0.45, yRoof - 40), P(hl, dB * 0.45, yRoof - 40), P(hl, dB * 0.45, yRoof - 52), P(-hl, dB * 0.45, yRoof - 52), roofSteel);
+        // dos : piliers en béton et bande vitrée (coursive)
+        const int NP = std::max(3, int(L / 300));
+        { Vec3 q[4] = {P(hl, dB + 4, gy + 90), P(-hl, dB + 4, gy + 90), P(-hl, dB + 4, gy + 170), P(hl, dB + 4, gy + 170)}; face(q, 4, 0xff3a5068u); }
+        for (int i = 0; i <= NP; i++) {
+          const double a = -hl + 12 + (L - 24) * i / NP;
+          const Vec3 pb = P(a, dB + 10, 0);
+          box(pb.x, pb.z, ax, az, 12, 10, gy, yRoof - 20, shadeARGB(concrete, 0.93));
+        }
       }
       if (params.ultra && dist < 30000) {
         static const uint32_t FLAG[5] = {0xff2456b8u, 0xfff2f2f2u, 0xffe0801cu, 0xff2f8a46u, 0xffd02a2au};
